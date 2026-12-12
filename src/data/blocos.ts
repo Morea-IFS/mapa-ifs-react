@@ -175,7 +175,7 @@ export const blocos: BlocoData[] = [
         image: blocoDSuperior,
         rooms: [
           { code: 'D07', name: 'Sala Professor EMEC' },
-          { code: 'D08', name: 'Laboratório de Ensinagens, Prototipagens e Ideias' },
+          { code: 'D08', name: 'IFMaker (Laboratório de Ensinagens, Prototipagens e Ideias)' },
           { code: 'D09', name: 'Laboratório de Pneumática' },
           { code: 'D10', name: 'Laboratório de Automação Industrial e Instrumentação' },
           { code: 'D11', name: 'Laboratório de Eletrônica de Potência' },

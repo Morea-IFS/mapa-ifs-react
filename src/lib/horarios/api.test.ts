@@ -45,11 +45,21 @@ describe('cliente da API de horários', () => {
   });
 
   it('disponibilidade e busca repassam os parâmetros', async () => {
-    fetchMock.mockImplementation(() => ok({}));
+    fetchMock.mockImplementation(() => ok({ data: [] }));
     await getAvailability({ date: '2026-10-19', start: '09:20', end: '11:00' });
     await searchSessions({ classCode: '3º BSI-N', pageSize: 100 });
     expect(fetchMock.mock.calls[0][0]).toMatch(/availability\?date=2026-10-19&start=09%3A20&end=11%3A00&pageSize=100/);
     expect(fetchMock.mock.calls[1][0]).toMatch(/sessions\?classCode=3%C2%BA\+BSI-N&pageSize=100/);
+  });
+
+  it('omite Estudos Aplicados do seletor e da disponibilidade', async () => {
+    const shown = { id: 'a', name: 'IF MAKER' };
+    const hidden = { id: 'b', name: 'Lab Estudos Aplicados em Engenharia Eletrica' };
+    fetchMock.mockImplementationOnce(() => ok({ data: [shown, hidden] }));
+    fetchMock.mockImplementationOnce(() => ok({ data: [{ room: shown }, { room: hidden }] }));
+
+    expect(await listRooms()).toEqual([shown]);
+    expect(await getAvailability({ date: '2026-10-19', start: '09:20', end: '11:00' })).toEqual({ data: [{ room: shown }] });
   });
 
   it('mensagens amigáveis por tipo de erro', () => {

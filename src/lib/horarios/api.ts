@@ -4,6 +4,8 @@
  * Respostas ficam em cache por alguns minutos para poupar o limite de requisições da API
  * (na rede do campus muita gente sai pelo mesmo IP).
  */
+import { normalizeSearchText } from '@/lib/roomSearch';
+
 export const API_BASE = (process.env.NEXT_PUBLIC_HORARIOS_API_URL || 'http://localhost:3000/api/v1').replace(/\/+$/, '');
 
 export type ApiErrorKind = 'offline' | 'not-ready' | 'rate-limit' | 'invalid' | 'server';
@@ -116,13 +118,21 @@ export async function request<T>(path: string, params: Params = {}): Promise<T> 
   return p;
 }
 
+const hiddenRoomName = normalizeSearchText('LAB. ESTUDOS APLICADOS EM ENGENHARIA ELÉTRICA');
+
+function isListedRoom(room: Room): boolean {
+  return normalizeSearchText(room.name) !== hiddenRoomName;
+}
+
 export async function listRooms(): Promise<Room[]> {
   const res = await request<{ data: Room[] }>('/rooms', { pageSize: 100 });
-  return res.data.map((r) => ({ id: r.id, name: r.name }));
+  return res.data.filter(isListedRoom).map((r) => ({ id: r.id, name: r.name }));
 }
 export const getRoomSchedule = (roomId: string) => request<RoomSchedule>(`/rooms/${encodeURIComponent(roomId)}/schedule`);
-export const getAvailability = (p: { date: string; start: string; end: string }) =>
-  request<Availability>('/availability', { ...p, pageSize: 100 });
+export async function getAvailability(p: { date: string; start: string; end: string }): Promise<Availability> {
+  const res = await request<Availability>('/availability', { ...p, pageSize: 100 });
+  return { ...res, data: res.data.filter(({ room }) => isListedRoom(room)) };
+}
 export async function listClasses(): Promise<ClassInfo[]> {
   return (await request<{ data: ClassInfo[] }>('/classes')).data;
 }

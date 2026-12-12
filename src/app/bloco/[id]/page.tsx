@@ -141,7 +141,7 @@ export default function BlocoPage() {
                 </h3>
                 <ul className="flex flex-col gap-1.5" aria-labelledby={`title-rooms-${index}`}>
                   {floor.rooms.map((room) => {
-                    const scheduleRoom = scheduleNamesForRoom(bloco.id, floor.name, room.code)[0];
+                    const scheduleRooms = scheduleNamesForRoom(bloco.id, floor.name, room.code);
                     return (
                     <li key={`${floor.name}-${room.code}`} className="flex items-center gap-2 py-1.5 text-[13px] border-b border-borda/50 last:border-b-0 leading-relaxed">
                       <span
@@ -155,15 +155,20 @@ export default function BlocoPage() {
                         <span className="sr-only">Sala {room.code}: </span>
                         {room.name}
                       </span>
-                      {scheduleRoom && (
-                        <Link
-                          href={`/horarios?aba=sala&sala=${encodeURIComponent(scheduleRoom)}`}
-                          aria-label={`Ver horários de ${room.name}`}
-                          title="Ver horários"
-                          className="ml-auto flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-texto-auxiliar transition-colors hover:bg-destaque-fraco hover:text-destaque focus:outline-none focus-visible:ring-2 focus-visible:ring-destaque"
-                        >
-                          <CalendarClock size={15} aria-hidden="true" />
-                        </Link>
+                      {scheduleRooms.length > 0 && (
+                        <span className="ml-auto flex shrink-0">
+                          {scheduleRooms.map((scheduleRoom) => (
+                            <Link
+                              key={scheduleRoom}
+                              href={`/horarios?aba=sala&sala=${encodeURIComponent(scheduleRoom)}`}
+                              aria-label={`Ver horários de ${scheduleRooms.length > 1 ? scheduleRoom : room.name}`}
+                              title={`Ver horários de ${scheduleRoom}`}
+                              className="flex h-8 w-8 items-center justify-center rounded-full text-texto-auxiliar transition-colors hover:bg-destaque-fraco hover:text-destaque focus:outline-none focus-visible:ring-2 focus-visible:ring-destaque"
+                            >
+                              <CalendarClock size={15} aria-hidden="true" />
+                            </Link>
+                          ))}
+                        </span>
                       )}
                     </li>
                     );

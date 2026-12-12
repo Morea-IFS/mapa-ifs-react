@@ -226,9 +226,9 @@ export const NAV_NODES: NavNode[] = [
   { id: 'S_D_ENTRY',            x: 57.68, y: 45.82, floor: 'superior', type: 'sala', label: 'Bloco 4 - Superior' },
   { id: 'S_JUNCTION_D_Escada',  x: 75.88, y: 45.86, floor: 'superior', type: 'juncao' },
   { id: 'S_D07',                x: 58.22, y: 46.08, floor: 'superior', type: 'sala', label: 'Sala Prof. EMEC' },
-  { id: 'S_D08',                x: 63.04, y: 46.29, floor: 'superior', type: 'sala', label: 'Lab. Ensinagens' },
+  { id: 'S_D08',                x: 63.04, y: 46.29, floor: 'superior', type: 'sala', label: 'IFMaker (Lab. de Ensinagens)' },
   { id: 'S_D09',                x: 66.78, y: 45.65, floor: 'superior', type: 'sala', label: 'Lab. Pneumática' },
-  { id: 'S_D10',                x: 71.81, y: 45.86, floor: 'superior', type: 'sala', label: 'Lab. Automação' },
+  { id: 'S_D10',                x: 71.81, y: 45.86, floor: 'superior', type: 'sala', label: 'Lab. de Automação Industrial e Instrumentação' },
   { id: 'S_D11',                x: 77.05, y: 46.50, floor: 'superior', type: 'sala', label: 'Lab. Eletrônica Potência' },
   { id: 'S_D12',                x: 78.34, y: 45.86, floor: 'superior', type: 'sala', label: 'EMEC' },
   { id: 'S_D13',                x: 83.05, y: 45.86, floor: 'superior', type: 'sala', label: 'Lab. Metrologia' },
@@ -688,9 +688,12 @@ export function findPath(
       }
 
       const floorChanges: PathResult['floorChanges'] = [];
-      for (const node of path) {
-        if (node.type === 'escada' || node.type === 'rampa') {
-          floorChanges.push({ floor: node.floor, nodeId: node.id, type: node.type });
+      for (let i = 0; i < path.length - 1; i++) {
+        const curr = path[i];
+        const next = path[i + 1];
+        if (curr.floor !== next.floor) {
+          const type = (curr.type === 'rampa' || next.type === 'rampa') ? 'rampa' : 'escada';
+          floorChanges.push({ floor: next.floor, nodeId: next.id, type });
         }
       }
 
