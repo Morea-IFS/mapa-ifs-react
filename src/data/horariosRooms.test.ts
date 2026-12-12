@@ -1,6 +1,7 @@
-import { NODE_MAP } from './navigationGraph';
+import { findPath, NODE_MAP } from './navigationGraph';
 import { blocos } from './blocos';
 import { MAPPED_NODE_IDS, MAPPED_ROOM_NAMES, getRoomPlace, routeHref, scheduleNamesForRoom } from './horariosRooms';
+import { scoreRoomMatch } from '@/lib/roomSearch';
 
 // As 63 salas do PDF 2026.2 (saída de `npm run inspect` da API).
 const PDF_ROOMS = [
@@ -30,27 +31,52 @@ describe('mapeamento sala da grade -> mapa', () => {
     expect(MAPPED_NODE_IDS.filter((id) => !NODE_MAP.has(id))).toEqual([]);
   });
 
+  it('todo destino mapeado tem rota a partir da entrada', () => {
+    expect(MAPPED_NODE_IDS.filter((id) => !findPath('T_ENTRY', id, false))).toEqual([]);
+  });
+
   it('todo bloco mapeado existe em blocos.ts', () => {
     for (const n of MAPPED_ROOM_NAMES) expect(blocos.some((b) => b.id === getRoomPlace(n)!.blocoId)).toBe(true);
   });
 
-  it('nenhum ponto de navegação é usado por duas salas', () => {
-    expect(new Set(MAPPED_NODE_IDS).size).toBe(MAPPED_NODE_IDS.length);
+  it('somente Automação e Instrumentação compartilham um ponto de navegação', () => {
+    expect(MAPPED_NODE_IDS.filter((id, i) => MAPPED_NODE_IDS.indexOf(id) !== i)).toEqual(['S_D10']);
   });
 
   it('descreve a sala com bloco, nome no MERO e andar', () => {
     expect(getRoomPlace('SALA 01-BL02-S')).toMatchObject({ blocoId: 'B', blocoName: 'Bloco B', nodeId: 'S_B07', label: 'Sala de Aula 1', floorLabel: 'Andar superior' });
     expect(getRoomPlace('sala 01 bl02 s')?.nodeId).toBe('S_B07'); // ignora caixa e pontuação
-    expect(getRoomPlace('Ateliê de desenho 02')).toMatchObject({ blocoId: 'E', nodeId: undefined });
+    expect(getRoomPlace('Ateliê de desenho 02')).toMatchObject({ blocoId: 'E', nodeId: 'T_E02', floorLabel: 'Andar superior' });
   });
 
-  it('salas sem correspondência clara não têm lugar', () => {
-    expect(getRoomPlace('IF MAKER')).toBeNull();
-    expect(getRoomPlace('LAB. FÍSICA BÁSICA')).toBeNull();
+  it.each([
+    ['Ateliê de desenho 01', 'SUB_E08'],
+    ['Ateliê de desenho 02', 'T_E02'],
+    ['Ateliê de desenho 03', 'T_E04'],
+    ['LAB INFORMÁTICA COAU 01', 'SUB_E07'],
+    ['LAB INFORMÁTICA COAU 2', 'T_E03'],
+    ['OFICINA SL-01', 'SUB_F17'],
+    ['OFICINA- SL 02', 'SUB_F16'],
+    ['OFICINA', 'SUB_F15'],
+    ['LAB. FÍSICA BÁSICA', 'T_B02'],
+    ['LAB. ENSINO DE FÍSICA', 'T_G04'],
+    ['LAB PESQUISA-LABIC', 'T_H04'],
+    ['IF MAKER', 'S_D08'],
+  ])('vincula %s ao destino %s', (room, nodeId) => {
+    expect(getRoomPlace(room)?.nodeId).toBe(nodeId);
   });
 
-  it('cobertura: a maioria das salas já tem lugar', () => {
-    expect(PDF_ROOMS.filter((n) => getRoomPlace(n)).length).toBeGreaterThanOrEqual(50);
+  it('direciona Pesquisa COINF ao MOREA e Instrumentação ao laboratório do bloco D', () => {
+    expect(getRoomPlace('LAB. PESQUISA-COINF-S')).toMatchObject({ blocoId: 'F', nodeId: 'T_F05', label: 'MOREA', floorLabel: 'Térreo' });
+    expect(getRoomPlace('LAB. INSTRUMENTAÇÃO')).toMatchObject({ blocoId: 'D', nodeId: 'S_D10', floorLabel: 'Andar superior' });
+  });
+
+  it.each(['IF Maker', 'IFMaker', 'Ensinagens'])('encontra o IFMaker pela busca por %s', (query) => {
+    expect(scoreRoomMatch(query, NODE_MAP.get('S_D08')!.label!)).toBeGreaterThan(0);
+  });
+
+  it('lista as salas da grade cuja localização ainda precisa de confirmação', () => {
+    expect(PDF_ROOMS.filter((n) => !getRoomPlace(n))).toEqual(['LAB. ESTUDOS APLICADOS EM ENGENHARIA ELÉTRICA']);
   });
 
   it('link de rota', () => {
@@ -64,6 +90,9 @@ describe('mapeamento sala da grade -> mapa', () => {
     expect(scheduleNamesForRoom('C', 'Andar Superior', 'C11')).toEqual(['LAB. FÍSICA MODERNA-BL03-S']);
     expect(scheduleNamesForRoom('C', 'Andar Inferior', 'C11')).toEqual([]);
     expect(scheduleNamesForRoom('E', 'Andar Inferior (Subsolo)', 'E06')).toEqual(['Sala de plástica']);
+    expect(scheduleNamesForRoom('E', 'Andar Superior', 'E03')).toEqual(['LAB INFORMÁTICA COAU 2']);
+    expect(scheduleNamesForRoom('E', 'Andar Inferior (Subsolo)', 'E08')).toEqual(['Ateliê de desenho 01']);
+    expect(scheduleNamesForRoom('D', 'Andar Superior', 'D10')).toEqual(['LAB. AUTOMAÇÃO', 'LAB. INSTRUMENTAÇÃO']);
     expect(scheduleNamesForRoom('B', 'Andar Superior', 'Z99')).toEqual([]);
   });
 });

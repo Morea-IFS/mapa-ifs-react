@@ -6,13 +6,11 @@ import { normalizeSearchText } from '@/lib/roomSearch';
  * Liga as salas do PDF de horários (nomes da API) aos lugares do MERO.
  *
  * Como foi feito: o PDF indica o bloco no nome (BL02 = Bloco B, BL03 = C, BL04 = D, COINF = F) e o andar
- * (S = superior, I = inferior); o resto foi casado pelo nome com `blocos.ts`. Salas sem correspondência
- * clara ficam FORA da lista de propósito (sem link para o mapa) em vez de apontar para o lugar errado.
- * `nodeId` = ponto do grafo de navegação; sem `nodeId`, só o bloco é conhecido.
+ * (S = superior, I = inferior). O cadastro usa a localização do mapa quando diverge do nome da grade.
  *
  * Confira os marcados com "?" — são os casos menos óbvios.
  */
-type Entry = { blocoId: string; nodeId?: string };
+type Entry = { blocoId: string; nodeId: string };
 
 const RAW: Record<string, Entry> = {
   // Bloco A
@@ -26,6 +24,7 @@ const RAW: Record<string, Entry> = {
   'SALA 06-BL02-S': { blocoId: 'B', nodeId: 'S_B12' },
   'SALA 07-BL02-S': { blocoId: 'B', nodeId: 'S_B13' },
   'LAB. DESENHO TÉCNICO NA PLATAFORMA CAD BL02-S': { blocoId: 'B', nodeId: 'S_B14' },
+  'LAB. FÍSICA BÁSICA': { blocoId: 'B', nodeId: 'T_B02' },
   'SALA DE DESENHOS E PROJETOS 01-BL02-I': { blocoId: 'B', nodeId: 'T_B06' },
   'SALA DE DESENHOS E PROJETOS 02-BL02-I': { blocoId: 'B', nodeId: 'T_B05' },
   'SALA DE DESENHOS E PROJETOS 03-BL02-I (ELETROMECÂNICA)': { blocoId: 'B', nodeId: 'T_B04' },
@@ -51,15 +50,18 @@ const RAW: Record<string, Entry> = {
   'LAB. MECÂNICA DOS SOLOS-BL04-I': { blocoId: 'D', nodeId: 'T_D04' },
   'LAB. MATERIAIS DE CONSTRUÇÃO-BL04-I': { blocoId: 'D', nodeId: 'T_D06' },
   'LAB. PNEUMÁTICA-BL04-S': { blocoId: 'D', nodeId: 'S_D09' },
-  'LAB. AUTOMAÇÃO': { blocoId: 'D', nodeId: 'S_D10' }, // ? "Automação Industrial e Instrumentação"
+  // As duas denominações da grade apontam para o mesmo destino no mapa.
+  'LAB. AUTOMAÇÃO': { blocoId: 'D', nodeId: 'S_D10' },
+  'LAB. INSTRUMENTAÇÃO': { blocoId: 'D', nodeId: 'S_D10' },
+  'IF MAKER': { blocoId: 'D', nodeId: 'S_D08' },
   'LAB. ELETRÔNICA DE POTÊNCIA-BL04-S': { blocoId: 'D', nodeId: 'S_D11' },
   'LAB. METROLOGIA-BL04-S': { blocoId: 'D', nodeId: 'S_D13' },
-  // Bloco E (só o bloco: os 3 ateliês e os labs COAU não dá para distinguir pelo nome)
-  'Ateliê de desenho 01': { blocoId: 'E' },
-  'Ateliê de desenho 02': { blocoId: 'E' },
-  'Ateliê de desenho 03': { blocoId: 'E' },
-  'LAB INFORMÁTICA COAU 01': { blocoId: 'E' }, // ?
-  'LAB INFORMÁTICA COAU 2': { blocoId: 'E' }, // ?
+  // Bloco E (ordem e numeração dos ateliês e laboratórios CAD/Revit no PGR, seções 14.92 a 14.97)
+  'Ateliê de desenho 01': { blocoId: 'E', nodeId: 'SUB_E08' },
+  'Ateliê de desenho 02': { blocoId: 'E', nodeId: 'T_E02' },
+  'Ateliê de desenho 03': { blocoId: 'E', nodeId: 'T_E04' },
+  'LAB INFORMÁTICA COAU 01': { blocoId: 'E', nodeId: 'SUB_E07' },
+  'LAB INFORMÁTICA COAU 2': { blocoId: 'E', nodeId: 'T_E03' },
   'Sala de plástica': { blocoId: 'E', nodeId: 'SUB_E06' },
   // Bloco F (COINF)
   'SALA 11-COINF-I': { blocoId: 'F', nodeId: 'T_F03' },
@@ -72,15 +74,22 @@ const RAW: Record<string, Entry> = {
   'LAB. REDES DE COMPUTADORES-COINF-S': { blocoId: 'F', nodeId: 'S_F12' },
   'LAB. INFORMÁTICA 02-COINF-S': { blocoId: 'F', nodeId: 'S_F13' },
   'LAB. INFORMÁTICA 01-COINF-I': { blocoId: 'F', nodeId: 'S_F14' }, // ? PDF diz "I" (inferior); o MERO coloca o Laboratório 01 no andar superior
+  'LAB. PESQUISA-COINF-S': { blocoId: 'F', nodeId: 'T_F05' }, // MOREA, no térreo
+  'OFICINA SL-01': { blocoId: 'F', nodeId: 'SUB_F17' }, // Sala de Máquinas 01
+  'OFICINA- SL 02': { blocoId: 'F', nodeId: 'SUB_F16' }, // Sala de Máquinas 02
+  'OFICINA': { blocoId: 'F', nodeId: 'SUB_F15' },
   // Bloco G
   'COORDENAÇÃO CLF': { blocoId: 'G', nodeId: 'T_G01' },
+  'LAB. ENSINO DE FÍSICA': { blocoId: 'G', nodeId: 'T_G04' },
   // Ginásio
   'GINÁSIO': { blocoId: 'G', nodeId: 'T_Ginasio' },
+  // Bloco H
+  'LAB PESQUISA-LABIC': { blocoId: 'H', nodeId: 'T_H04' }, // Container Labic
 };
 
 const FLOOR_LABEL: Record<FloorLevel, string> = { terreo: 'Térreo', superior: 'Andar superior', subsolo: 'Subsolo' };
 
-const BY_KEY = new Map(Object.entries(RAW).map(([name, e]) => [normalizeSearchText(name), { name, ...e }]));
+const BY_KEY = new Map(Object.entries(RAW).map(([name, entry]) => [normalizeSearchText(name), { name, entry }]));
 
 export interface RoomPlace {
   blocoId: string;
@@ -94,17 +103,19 @@ export interface RoomPlace {
 }
 
 export function getRoomPlace(apiRoomName: string): RoomPlace | null {
-  const e = BY_KEY.get(normalizeSearchText(apiRoomName));
-  if (!e) return null;
-  const bloco = blocos.find((b) => b.id === e.blocoId);
-  const node = e.nodeId ? NODE_MAP.get(e.nodeId) : undefined;
+  const room = BY_KEY.get(normalizeSearchText(apiRoomName));
+  if (!room) return null;
+  const { entry } = room;
+  const bloco = blocos.find((b) => b.id === entry.blocoId);
+  const node = NODE_MAP.get(entry.nodeId);
+  const floor = node?.floor;
   return {
-    blocoId: e.blocoId,
-    blocoName: bloco?.name ?? `Bloco ${e.blocoId}`,
+    blocoId: entry.blocoId,
+    blocoName: bloco?.name ?? `Bloco ${entry.blocoId}`,
     blocoColor: bloco?.color,
     nodeId: node?.id,
     label: node?.label,
-    floorLabel: node ? FLOOR_LABEL[node.floor] : undefined,
+    floorLabel: entry.blocoId === 'E' && floor === 'terreo' ? FLOOR_LABEL.superior : floor && FLOOR_LABEL[floor],
   };
 }
 
@@ -119,9 +130,11 @@ export function scheduleNamesForRoom(blocoId: string, floorName: string, code: s
   // No Bloco E o "Andar Superior" do MERO é o térreo do grafo de navegação.
   const prefix = /subsolo/i.test(floorName) ? 'SUB_' : /superior/i.test(floorName) ? (blocoId === 'E' ? 'T_' : 'S_') : 'T_';
   const id = `${prefix}${code}`;
-  return [...BY_KEY.values()].filter((e) => e.nodeId === id).map((e) => e.name);
+  return [...BY_KEY.values()]
+    .filter(({ entry }) => entry.blocoId === blocoId && entry.nodeId === id)
+    .map(({ name }) => name);
 }
 
 /** Usado nos testes. */
 export const MAPPED_ROOM_NAMES = Object.keys(RAW);
-export const MAPPED_NODE_IDS = Object.values(RAW).flatMap((e) => (e.nodeId ? [e.nodeId] : []));
+export const MAPPED_NODE_IDS = Object.values(RAW).map((e) => e.nodeId);
