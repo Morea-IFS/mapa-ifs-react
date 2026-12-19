@@ -32,7 +32,7 @@ function RoomRow({ item, onOpen }: { item: AvailabilityItem; onOpen: (roomName: 
   const conflict = item.conflicts[0];
   const c = conflict ? cardText(conflict.label.split(' / '), []) : null;
   return (
-    <li className="flex items-center gap-2 rounded-xl border border-borda bg-fundo-cartao p-1.5 pl-3">
+    <li className="mero-surface flex items-center gap-2 p-1.5 pl-3">
       <button
         type="button"
         onClick={() => onOpen(item.room.name)}
@@ -43,12 +43,12 @@ function RoomRow({ item, onOpen }: { item: AvailabilityItem; onOpen: (roomName: 
         {where && <span className="text-xs text-texto-auxiliar">{where}</span>}
         {item.free ? (
           <span className="mt-0.5 flex items-center gap-1.5 text-xs font-medium text-emerald-600">
-            <span className="h-2 w-2 rounded-full bg-emerald-500" aria-hidden />
+            <span className="size-1.5 shrink-0 bg-emerald-500" aria-hidden />
             {item.freeUntil ? `Livre até ${item.freeUntil}` : 'Livre o resto do dia'}
           </span>
         ) : (
           <span className="mt-0.5 flex items-start gap-1.5 text-xs text-texto-secundario">
-            <span className="mt-1 h-2 w-2 shrink-0 rounded-full bg-amber-500" aria-hidden />
+            <span className="mt-1 size-1.5 shrink-0 bg-amber-500" aria-hidden />
             <span>
               <span className="font-medium text-amber-600">Ocupada</span>
               {conflict && c && ` das ${conflict.startTime} às ${conflict.endTime}: ${c.title}`}
@@ -104,8 +104,8 @@ export default function FreeRoomsView({ periods, now, onOpenRoom }: { periods: P
   const selectedPeriods = win ? periods.filter(overlaps) : [];
 
   return (
-    <div className="mx-auto max-w-3xl">
-      <section aria-label="Quando" className="rounded-2xl border border-borda bg-fundo-cartao p-4">
+    <div className="mero-availability">
+      <section aria-label="Quando" className="mero-surface min-w-0 p-4">
         <div className="flex flex-wrap items-center gap-2">
           <Chip active={isNowMode} onClick={goNow}>
             <Clock size={15} aria-hidden /> Agora
@@ -133,7 +133,7 @@ export default function FreeRoomsView({ periods, now, onOpenRoom }: { periods: P
                 type="button"
                 onClick={() => pickPeriod(p)}
                 aria-pressed={overlaps(p)}
-                className={`flex min-h-14 w-16 shrink-0 flex-col items-center justify-center rounded-xl border text-center transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-destaque ${
+                className={`flex min-h-14 w-16 shrink-0 flex-col items-center justify-center rounded-md border text-center font-mono transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-destaque ${
                   overlaps(p) ? 'border-destaque bg-destaque-fraco text-destaque' : 'border-borda bg-fundo-principal text-texto-secundario hover:border-borda-hover'
                 }`}
               >
@@ -167,64 +167,66 @@ export default function FreeRoomsView({ periods, now, onOpenRoom }: { periods: P
         )}
       </section>
 
-      {win && (
-        <p className="mb-3 mt-4 text-sm text-texto-secundario" aria-live="polite">
-          {valid ? (
-            <>
-              <span className="font-medium text-texto-principal">{dateLabel(win.date)}</span>, das {win.start} às {win.end}
-              {selectedPeriods.length > 0 && ` (${periodsLabel(selectedPeriods[0].code, selectedPeriods[selectedPeriods.length - 1].code)} horário)`}
-              {defaults?.status === 'tomorrow' && custom.date === undefined && custom.start === undefined && ' — fora do horário de aula agora, mostrando o próximo dia útil'}
-            </>
-          ) : (
-            'O horário final precisa ser depois do inicial.'
-          )}
-        </p>
-      )}
+      <div className="min-w-0">
+        {win && (
+          <p className="mb-3 mt-4 text-sm text-texto-secundario" aria-live="polite">
+            {valid ? (
+              <>
+                <span className="font-medium text-texto-principal">{dateLabel(win.date)}</span>, das {win.start} às {win.end}
+                {selectedPeriods.length > 0 && ` (${periodsLabel(selectedPeriods[0].code, selectedPeriods[selectedPeriods.length - 1].code)} horário)`}
+                {defaults?.status === 'tomorrow' && custom.date === undefined && custom.start === undefined && ' — fora do horário de aula agora, mostrando o próximo dia útil'}
+              </>
+            ) : (
+              'O horário final precisa ser depois do inicial.'
+            )}
+          </p>
+        )}
 
-      {error ? (
-        <ErrorBlock error={error} onRetry={reload} />
-      ) : !data && loading ? (
-        <LoadingBlock slow={slow} />
-      ) : data ? (
-        <div className={loading ? 'opacity-60 transition-opacity' : 'transition-opacity'}>
-          <div className="mb-3 flex flex-wrap items-center gap-2">
-            <Chip active={show === 'free'} onClick={() => setShow('free')}>Livres ({all.filter((i) => i.free).length})</Chip>
-            <Chip active={show === 'busy'} onClick={() => setShow('busy')}>Ocupadas ({all.filter((i) => !i.free).length})</Chip>
-          </div>
-          <div className="relative mb-4">
-            <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-texto-auxiliar" aria-hidden />
-            <input
-              type="search"
-              value={filter}
-              onChange={(e) => setFilter(e.target.value)}
-              placeholder="Filtrar por nome ou bloco (ex.: lab, Bloco B)"
-              aria-label="Filtrar salas"
-              className={`${inputClass} pl-9`}
-            />
-          </div>
-
-          {shown.length === 0 ? (
-            <EmptyBlock
-              title={show === 'free' ? 'Nenhuma sala livre nesse horário' : 'Nenhuma sala ocupada nesse horário'}
-              hint={filter ? 'Limpe o filtro para ver todas.' : show === 'free' ? 'Tente outro horário ou veja as ocupadas.' : undefined}
-            />
-          ) : (
-            <div className="flex flex-col gap-5">
-              {groupByBuilding(shown).map((g) => (
-                <section key={g.key} aria-label={g.title}>
-                  <h3 className="mb-2 text-sm font-semibold text-texto-principal">
-                    {g.title} <span className="font-normal text-texto-auxiliar">({g.items.length})</span>
-                  </h3>
-                  <ul className="flex flex-col gap-2">
-                    {g.items.map((it) => <RoomRow key={it.room.id} item={it} onOpen={onOpenRoom} />)}
-                  </ul>
-                </section>
-              ))}
+        {error ? (
+          <ErrorBlock error={error} onRetry={reload} />
+        ) : !data && loading ? (
+          <LoadingBlock slow={slow} />
+        ) : data ? (
+          <div className={loading ? 'opacity-60 transition-opacity' : 'transition-opacity'}>
+            <div className="mb-3 flex flex-wrap items-center gap-2">
+              <Chip active={show === 'free'} onClick={() => setShow('free')}>Livres ({all.filter((i) => i.free).length})</Chip>
+              <Chip active={show === 'busy'} onClick={() => setShow('busy')}>Ocupadas ({all.filter((i) => !i.free).length})</Chip>
             </div>
-          )}
-          <p className="mt-5 text-xs leading-relaxed text-texto-auxiliar">{data.notice}</p>
-        </div>
-      ) : null}
+            <div className="relative mb-4">
+              <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-texto-auxiliar" aria-hidden />
+              <input
+                type="search"
+                value={filter}
+                onChange={(e) => setFilter(e.target.value)}
+                placeholder="Filtrar por nome ou bloco (ex.: lab, Bloco B)"
+                aria-label="Filtrar salas"
+                className={`${inputClass} pl-9`}
+              />
+            </div>
+
+            {shown.length === 0 ? (
+              <EmptyBlock
+                title={show === 'free' ? 'Nenhuma sala livre nesse horário' : 'Nenhuma sala ocupada nesse horário'}
+                hint={filter ? 'Limpe o filtro para ver todas.' : show === 'free' ? 'Tente outro horário ou veja as ocupadas.' : undefined}
+              />
+            ) : (
+              <div className="flex flex-col gap-5">
+                {groupByBuilding(shown).map((g) => (
+                  <section key={g.key} aria-label={g.title}>
+                    <h3 className="mero-section-title">
+                      <span>{g.title} <span className="font-mono text-xs font-normal text-texto-auxiliar">({g.items.length})</span></span>
+                    </h3>
+                    <ul className="flex flex-col gap-2">
+                      {g.items.map((it) => <RoomRow key={it.room.id} item={it} onOpen={onOpenRoom} />)}
+                    </ul>
+                  </section>
+                ))}
+              </div>
+            )}
+            <p className="mt-5 text-xs leading-relaxed text-texto-auxiliar">{data.notice}</p>
+          </div>
+        ) : null}
+      </div>
     </div>
   );
 }

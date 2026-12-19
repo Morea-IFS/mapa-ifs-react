@@ -362,12 +362,12 @@ export default function RouteDrawer({ isOpen, onClose, onRouteChange, presentati
         aria-modal={presentation === 'drawer' ? true : undefined}
         aria-label="Buscar rota no campus"
         className={presentation === 'inline'
-          ? 'w-full rounded-2xl border border-borda bg-fundo-secundario/90 shadow-lg overflow-visible'
+          ? 'mero-route-panel w-full overflow-visible'
           : `fixed top-0 right-0 h-dvh w-full max-w-sm bg-fundo-secundario/98 backdrop-blur-xl border-l border-borda z-4500 flex flex-col overflow-hidden shadow-2xl transition-transform duration-350 ease-in-out ${isOpen ? 'translate-x-0' : 'translate-x-full'}`}
       >
         <div className={`flex items-center gap-3 px-5 pt-5 pb-4 border-b border-borda ${presentation === 'drawer' ? 'shrink-0' : ''}`}>
-          <div className="w-9 h-9 rounded-xl bg-destaque/15 flex items-center justify-center shrink-0">
-            <Navigation size={18} className="text-destaque" aria-hidden />
+          <div className="mero-icon-tile flex size-9 shrink-0 items-center justify-center">
+            <Navigation size={18} aria-hidden />
           </div>
           <div className="flex-1 min-w-0">
             <h2 className="text-base font-bold text-texto-principal tracking-tight">Encontre um espaço</h2>
@@ -483,7 +483,7 @@ export default function RouteDrawer({ isOpen, onClose, onRouteChange, presentati
 
           {result && (
             <div
-              className="animate-in slide-in-from-bottom-2 fade-in duration-300"
+              className="mero-enter"
               role="region"
               aria-label="Resultado da rota"
             >
