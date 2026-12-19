@@ -22,14 +22,14 @@ export default function SessionCard({
 
   return (
     <li
-      className={`flex gap-3 rounded-xl border p-3 ${live ? 'border-destaque bg-destaque/5' : 'border-borda bg-fundo-cartao'}`}
+      className="mero-surface flex gap-2.5 p-3"
       aria-current={live ? 'time' : undefined}
     >
-      <div className="w-12 shrink-0 text-right tabular-nums leading-tight">
+      <div className="shrink-0 text-right font-mono tabular-nums leading-tight">
         <p className="text-sm font-semibold text-texto-principal">{session.startTime}</p>
         <p className="text-xs text-texto-auxiliar">{session.endTime}</p>
       </div>
-      <div className={`w-0.5 shrink-0 self-stretch rounded-full ${live ? 'bg-destaque' : 'bg-borda-hover'}`} aria-hidden />
+      <div className={`w-0.5 shrink-0 self-stretch ${live ? 'bg-destaque' : 'bg-borda-hover'}`} aria-hidden />
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <p className="text-[15px] font-semibold leading-snug text-texto-principal">{title}</p>

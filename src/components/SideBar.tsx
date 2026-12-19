@@ -50,8 +50,8 @@ export default function SideBar() {
         {/* Cabeçalho */}
         <div className="pl-16 md:pl-5 pr-5 pt-6 pb-4 border-b border-borda min-h-19 flex items-center">
           <div className="flex items-center gap-2.5">
-            <span className="text-2xl" aria-hidden="true"><Map className="text-destaque" /></span>
-            <span className="text-lg font-bold bg-linear-to-br from-destaque to-indigo-500 bg-clip-text text-transparent tracking-tight">
+            <span className="mero-icon-tile grid size-9 place-items-center" aria-hidden="true"><Map size={18} /></span>
+            <span className="font-mono text-xl font-black tracking-tight text-texto-principal">
               MERO
             </span>
           </div>
@@ -107,7 +107,7 @@ export default function SideBar() {
             >
               {isActive(`/bloco/${bloco.id}`) && <span className="absolute left-0 top-1/2 -translate-y-1/2 w-0.75 h-5 bg-destaque rounded-r-sm" />}
               <span
-                className="w-2 h-2 rounded-full shrink-0 ml-1.5 shadow-[0_0_6px_currentColor]"
+                className="size-2 shrink-0 ml-1.5 shadow-[2px_2px_0_var(--fundo-principal)]"
                 style={{ backgroundColor: bloco.color || 'var(--color-destaque)' }}
               />
               <span>{bloco.name}</span>
