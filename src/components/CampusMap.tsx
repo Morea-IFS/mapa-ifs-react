@@ -6,11 +6,10 @@ import L from 'leaflet';
 import Link from 'next/link';
 import { blocos } from '@/data/blocos';
 import RouteOverlay from '@/components/RouteOverlay';
-import mapaTerreo from '@/assets/mapa_geral.png';
-import mapaSuperior from '@/assets/mapa_geral_superior.png';
-import mapaSubsolo from '@/assets/mapa_geral_subsolo.png';
+import { FLOOR_PLANS } from '@/data/floorPlans';
 import 'leaflet/dist/leaflet.css';
 import type { FloorLevel } from './FloorSwitcher';
+import type { ImagePoint } from '@/utils/gpsToImagePercent';
 import type { RouteResult } from './RouteDrawer';
 
 // Define as dimensões do mapa e os limites para o Leaflet
@@ -23,12 +22,6 @@ const FLOOR_BLOCKS: Record<FloorLevel, Set<string>> = {
   terreo: new Set(['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H']),
   superior: new Set(['A', 'B', 'C', 'D', 'F', 'G', 'H']),
   subsolo: new Set(['D', 'E', 'F']),
-};
-
-const MAP_IMAGES: Record<FloorLevel, typeof mapaTerreo> = {
-  terreo: mapaTerreo,
-  superior: mapaSuperior,
-  subsolo: mapaSubsolo,
 };
 
 function FitBounds() {
@@ -56,15 +49,16 @@ function createMarkerIcon(color: string, label: string): L.DivIcon {
 interface CampusMapProps {
   floor?: FloorLevel;
   routeResult?: RouteResult | null;
+  gpsPosition?: ImagePoint | null;
 }
 
-export default function CampusMap({ floor = 'terreo', routeResult }: CampusMapProps) {
+export default function CampusMap({ floor = 'terreo', routeResult, gpsPosition }: CampusMapProps) {
   const visibleBlocos = useMemo(
     () => blocos.filter((b) => FLOOR_BLOCKS[floor].has(b.id)),
     [floor]
   );
 
-  const mapImage = MAP_IMAGES[floor];
+  const mapImage = FLOOR_PLANS[floor];
 
   // Diminuir a opacidade dos marcadores quando uma rota estiver ativa para destacar o caminho
   const markerOpacity = routeResult ? 0.45 : 1;
@@ -114,6 +108,19 @@ export default function CampusMap({ floor = 'terreo', routeResult }: CampusMapPr
       >
         <FitBounds />
         <ImageOverlay key={floor} url={mapImage.src} bounds={bounds} className="mero-map-image" />
+
+        {gpsPosition && (
+          <Marker
+            position={[MAP_HEIGHT * (1 - gpsPosition.y / 100), MAP_WIDTH * gpsPosition.x / 100]}
+            icon={L.divIcon({
+              className: 'mero-gps-marker',
+              html: '<span class="mero-gps-dot"></span>',
+              iconSize: [18, 18], iconAnchor: [9, 9],
+            })}
+            alt="Minha Localização"
+            zIndexOffset={1000}
+          />
+        )}
 
         {/* Marcadores de bloco — escurecidos quando uma rota estiver ativa */}
         {visibleBlocos.map((bloco) => {

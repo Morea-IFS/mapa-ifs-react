@@ -151,6 +151,20 @@ Para adicionar novos pontos ou ajustar conexões no mapa:
 
 ---
 
+## Protótipo de GPS e grafo
+
+Abra o mapa em HTTPS ou em `http://localhost:3000`. Toque em **Minha Localização** e permita o acesso para mostrar sua posição. Confirme o andar, escolha um destino e clique em **Traçar Rota**. A busca do mapa abre com **Minha Localização** como origem, que pode ser trocada por outro local.
+
+A transformação em `src/utils/gpsToImagePercent.ts` usa os três pontos de controle calibrados na planta do térreo. O protótipo usa a planta do andar selecionado para projetar a origem na aresta visível mais próxima, num raio de 18 pontos percentuais. Um único pixel com os três canais RGB abaixo de 110 bloqueia a projeção. O canvas lê a resolução nativa da planta. Se todas as candidatas estiverem bloqueadas, o mapa pede que a pessoa se aproxime de um caminho mapeado. Dentro de uma sala com contorno cadastrado, a rota parte do nó da sala e segue pela sua ligação com o corredor. Para salas sem contorno, o GPS só usa o nó da sala se houver linha de visão livre e a distância for inferior a quatro pontos percentuais. O teste usa os pixels da planta e se aplica à projeção inicial do GPS. Passe pelo menos um ponto em cada curva ao desenhar.
+
+Em `/calibrar`, ative **Desenhar Corredor / Caminho (Auto Nós + Arestas)** e clique em sequência no caminho ou nos nós existentes. Use **Iniciar outro trecho** para interromper a sequência. Use **Copiar TypeScript** ou **Exportar JSON** para incorporar novas calibrações ao grafo dos três pisos em `src/data/navigationGraph.ts`, que o mapa carrega por padrão.
+
+Para mapear um pátio, use **Área Transitável (Polígono Auto-Malha)**, marque o contorno e clique em **Fechar polígono**. A malha tem passo de 3,5% e liga os nós da borda a pontos existentes a menos de 4% no mesmo andar. Os segmentos internos ficam no polígono. Confira as ligações curtas para pontos fora dele antes de exportar. Vermelho indica um nó sem arestas e laranja indica um trecho sem ligação ao componente da entrada do campus.
+
+No modo **Lápis (Desenho Livre)**, clique para criar um nó ou mantenha o botão pressionado e arraste para desenhar um caminho. O calibrador simplifica o risco com tolerância de 0,8 ponto percentual e liga cruzamentos e aproximações abaixo de 2,5 pontos percentuais no mesmo andar. Revise os atalhos curtos na planta antes de exportar.
+
+---
+
 ## Testes Unitários
 
 O MERO possui 100% de cobertura nos testes unitários e de integração das suas

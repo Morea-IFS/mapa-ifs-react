@@ -54,7 +54,7 @@ describe('Componente RouteOverlay', () => {
   const mockPathResult: PathResult = {
     path: [
       { id: 'T_ENTRY', floor: 'terreo', type: 'sala', label: 'Entrada', x: 10, y: 20 },
-      { id: 'A01', floor: 'terreo', type: 'sala', label: 'A01', x: 30, y: 40 },
+      { id: 'CAL_TERREO_1', floor: 'terreo', type: 'corredor', x: 30, y: 40 },
       { id: 'STAIRS_T', floor: 'terreo', type: 'escada', label: 'Escada Térreo', x: 50, y: 50 },
       { id: 'STAIRS_SUP', floor: 'superior', type: 'escada', label: 'Escada Superior', x: 50, y: 50 },
       { id: 'B01', floor: 'superior', type: 'sala', label: 'B01', x: 70, y: 80 },
@@ -134,6 +134,10 @@ describe('Componente RouteOverlay', () => {
     );
 
     expect(L.polyline).toHaveBeenCalledTimes(2);
+    expect(L.polyline).toHaveBeenLastCalledWith(
+      [{ lat: 480, lng: 100 }, { lat: 360, lng: 300 }, { lat: 300, lng: 500 }],
+      expect.objectContaining({ smoothFactor: 0 }),
+    );
     expect(L.marker).toHaveBeenCalled();
   });
 

@@ -1,20 +1,25 @@
 'use client';
 
-import { Suspense, useState, useCallback, type CSSProperties } from 'react';
+import { Suspense, useState, useCallback, useMemo, useRef, useEffect, type CSSProperties } from 'react';
 import dynamic from 'next/dynamic';
 import { useSearchParams } from 'next/navigation';
 import { blocos } from '@/data/blocos';
 import Link from 'next/link';
-import { ArrowRight, CalendarClock, GraduationCap, Navigation } from 'lucide-react';
+import { ArrowRight, CalendarClock, GraduationCap, LocateFixed, Navigation } from 'lucide-react';
 import CampusHeader from '@/components/CampusHeader';
 import FloorSwitcher, { type FloorLevel } from '@/components/FloorSwitcher';
 import RouteDrawer, { type RouteResult } from '@/components/RouteDrawer';
-import { NAV_NODES, NODE_MAP } from '@/data/navigationGraph';
+import { CAMPUS_GRAPH } from '@/data/navigationGraph';
 import { getRoomPlace } from '@/data/horariosRooms';
 import { subjectOf } from '@/lib/minha-grade/grade';
 import { WEEKDAYS_LONG } from '@/lib/horarios/time';
 import { useMeroUser } from '@/lib/minha-grade/auth';
 import { useUpcoming } from '@/lib/minha-grade/useUpcoming';
+import { gpsToImagePercent, type ImagePoint } from '@/utils/gpsToImagePercent';
+import { findGpsSnap, insideImage, OUTSIDE_MAPPED_PATHS, WALL_CHECK_FAILED, WALL_CHECK_LOADING } from '@/utils/routePrototype';
+import { useWallMasks } from '@/utils/useWallMasks';
+
+const GPS_FLOOR_LABELS: Record<FloorLevel, string> = { subsolo: 'Subsolo', terreo: 'Térreo', superior: 'Superior' };
 
 const CampusMap = dynamic(() => import('@/components/CampusMap'), {
   ssr: false,
@@ -32,7 +37,7 @@ function MapaGeralContent() {
   // /?destino=S_B07 (vindo da página de horários): já sai com a rota da Entrada até a sala
   const searchParams = useSearchParams();
   const destino = searchParams?.get('destino') ?? null;
-  const initialToId = destino && destino !== 'T_ENTRY' && NODE_MAP.has(destino) ? destino : undefined;
+  const initialToId = destino && destino !== 'T_ENTRY' && CAMPUS_GRAPH.nodes.some((node) => node.id === destino) ? destino : undefined;
 
   const { user } = useMeroUser();
   const { lesson, failed } = useUpcoming(user?.id);
@@ -40,14 +45,83 @@ function MapaGeralContent() {
   const suggestedToId = lesson && !lesson.ambiguousRoom ? getRoomPlace(lesson.session.room.name)?.nodeId : undefined;
 
   const [currentFloor, setCurrentFloor] = useState<FloorLevel>('terreo');
-  const [routeResult, setRouteResult] = useState<RouteResult | null>(null);
+  const [gpsFloor, setGpsFloor] = useState<FloorLevel>('terreo');
+  const [routeReset, setRouteReset] = useState(0);
+  const [calculatedRoute, setRouteResult] = useState<RouteResult | null>(null);
+  const [gpsPosition, setGpsPosition] = useState<ImagePoint | null>(null);
+  const [tracking, setTracking] = useState(false);
+  const [gpsMessage, setGpsMessage] = useState('');
+  const watchId = useRef<number | null>(null);
+  const wallMasks = useWallMasks(gpsFloor, Boolean(gpsPosition));
+  const walls = wallMasks[gpsFloor];
+  const gpsSnap = useMemo(() => gpsPosition && walls && findGpsSnap(gpsPosition, gpsFloor, false, CAMPUS_GRAPH, walls),
+    [gpsPosition, walls, gpsFloor]);
+  const routeOrigin = calculatedRoute?.pathResult.path[0];
+  const originWalls = routeOrigin && wallMasks[routeOrigin.floor];
+  const routeResult = calculatedRoute?.usesGps && (
+    !gpsPosition || routeOrigin?.floor !== gpsFloor || !originWalls ||
+    !findGpsSnap(gpsPosition, routeOrigin.floor, calculatedRoute.accessibleOnly, CAMPUS_GRAPH, originWalls)
+  ) ? null : calculatedRoute;
+  const snapMessage = !gpsPosition ? null
+    : walls === undefined ? WALL_CHECK_LOADING
+    : walls === null ? WALL_CHECK_FAILED
+    : !gpsSnap ? OUTSIDE_MAPPED_PATHS : null;
+
+  function stopWatching() {
+    if (watchId.current !== null) navigator.geolocation.clearWatch(watchId.current);
+    watchId.current = null;
+  }
+
+  useEffect(() => stopWatching, []);
+
+  function showPosition(lat: number, lng: number, message: string) {
+    const point = gpsToImagePercent({ lat, lng });
+    const inside = point && insideImage(point);
+    setGpsPosition(inside ? point : null);
+    setGpsMessage(inside ? message : 'A posição está fora da planta calibrada.');
+  }
+
+  function toggleLocation() {
+    if (tracking) {
+      stopWatching();
+      setTracking(false);
+      setGpsPosition(null);
+      setGpsMessage('');
+      return;
+    }
+    if (!navigator.geolocation) {
+      setGpsMessage('A localização exige um navegador compatível e acesso por HTTPS ou localhost.');
+      return;
+    }
+    setGpsFloor(currentFloor);
+    setTracking(true);
+    setGpsPosition(null);
+    setGpsMessage('Buscando sua posição…');
+    watchId.current = navigator.geolocation.watchPosition(
+      ({ coords }) => showPosition(coords.latitude, coords.longitude, `Precisão estimada: ${Math.round(coords.accuracy)} m.`),
+      (error) => {
+        setGpsPosition(null);
+        if (error.code === 1) {
+          stopWatching();
+          setTracking(false);
+        }
+        setGpsMessage(error.code === 1 ? 'O navegador bloqueou a localização. Permita o acesso nas configurações do site ou escolha outro local de origem.' : 'Posição indisponível. O navegador continuará tentando.');
+      },
+      { enableHighAccuracy: true, timeout: 15_000, maximumAge: 0 },
+    );
+  }
+
+  function selectFloor(floor: FloorLevel) {
+    setCurrentFloor(floor);
+    setGpsFloor(floor);
+  }
 
   const handleRouteChange = useCallback((result: RouteResult | null) => {
     setRouteResult(result);
 
     // Se uma rota for encontrada, tente extrair o andar inicial para centralizar o mapa
     if (result) {
-      const originNode = NAV_NODES.find((n) => n.id === result.fromId);
+      const originNode = result.pathResult.path[0];
       if (originNode) setCurrentFloor(originNode.floor);
     }
   }, []);
@@ -77,7 +151,7 @@ function MapaGeralContent() {
             {routeResult.accessibleOnly ? ' · Rota acessível' : ''}
           </p>
           <button
-            onClick={() => { setRouteResult(null); }}
+            onClick={() => { setRouteResult(null); setRouteReset((value) => value + 1); }}
             className="text-[11px] text-texto-auxiliar hover:text-texto-principal transition-colors duration-150 shrink-0"
             aria-label="Limpar rota ativa"
           >
@@ -93,13 +167,37 @@ function MapaGeralContent() {
               <span className="mero-pixel" aria-hidden="true" />
               Mapa do campus
             </h2>
-            <FloorSwitcher currentFloor={currentFloor} onFloorChange={setCurrentFloor} />
+            <FloorSwitcher currentFloor={currentFloor} onFloorChange={selectFloor} />
           </div>
-          <CampusMap floor={currentFloor} routeResult={routeResult} />
+          <div className="flex flex-wrap gap-2 border-t border-borda px-3 py-2">
+            <button
+              type="button"
+              className="mero-location-button"
+              onClick={toggleLocation}
+            >
+              <LocateFixed size={18} aria-hidden="true" />
+              {tracking ? 'Parar localização' : 'Minha Localização'}
+            </button>
+            {tracking && (
+              <p role="status" className="flex w-full items-start gap-1.5 text-xs text-texto-secundario">
+                <LocateFixed size={14} className="shrink-0 text-destaque" aria-hidden="true" />
+                <span>Usando o andar <strong className="text-texto-principal">{GPS_FLOOR_LABELS[gpsFloor]}</strong>. Se estiver em outro piso, selecione-o acima.</span>
+              </p>
+            )}
+            {gpsMessage && <p role="status" className="w-full text-xs text-texto-secundario">{gpsMessage}</p>}
+            {snapMessage && <p role="status" className="w-full text-sm font-semibold text-texto-principal">{snapMessage}</p>}
+          </div>
+          <CampusMap floor={currentFloor} routeResult={routeResult} gpsPosition={currentFloor === gpsFloor ? gpsPosition : null} />
         </section>
 
         <div className="mero-side-panel mero-enter flex min-w-0 flex-col gap-4">
           <RouteDrawer
+            gpsPosition={gpsPosition}
+            gpsFloor={gpsFloor}
+            routeReset={routeReset}
+            wallMasks={wallMasks}
+            currentFloor={currentFloor}
+            onFloorChange={setCurrentFloor}
             isOpen={true}
             onClose={() => {}}
             presentation="inline"

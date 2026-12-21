@@ -2,7 +2,10 @@
 
 import { useState, useCallback, useMemo, useRef, useEffect } from 'react';
 import { X, Navigation, MapPin, ArrowRight, AlertCircle, Accessibility, ChevronDown, Search } from 'lucide-react';
-import { findPath, ROOM_OPTIONS, NODE_MAP, type PathResult, type FloorLevel } from '@/data/navigationGraph';
+import { CAMPUS_GRAPH, findPath, getRouteOptions, isRoutePlace, ROOM_OPTIONS, type PathResult, type FloorLevel, type NavGraph, type RoomOption } from '@/data/navigationGraph';
+import { addGpsOrigin, findGpsSnap, GPS_ORIGIN, OUTSIDE_MAPPED_PATHS, WALL_CHECK_FAILED, WALL_CHECK_LOADING } from '@/utils/routePrototype';
+import type { ImagePoint } from '@/utils/gpsToImagePercent';
+import type { WallMasks } from '@/utils/useWallMasks';
 import { scoreRoomMatch } from '@/lib/roomSearch';
 
 interface RouteDrawerProps {
@@ -14,6 +17,13 @@ interface RouteDrawerProps {
   initialFromId?: string;
   initialToId?: string;
   suggestedToId?: string;
+  graph?: NavGraph;
+  gpsPosition?: ImagePoint | null;
+  wallMasks?: WallMasks;
+  currentFloor?: FloorLevel;
+  gpsFloor?: FloorLevel;
+  routeReset?: number;
+  onFloorChange?: (floor: FloorLevel) => void;
 }
 
 export interface RouteResult {
@@ -21,6 +31,7 @@ export interface RouteResult {
   fromId: string;
   toId: string;
   accessibleOnly: boolean;
+  usesGps?: boolean;
 }
 
 // Combobox com busca 
@@ -32,6 +43,7 @@ function RoomCombobox({
   icon: Icon,
   accentColor,
   isDestination = false,
+  options = ROOM_OPTIONS,
 }: {
   value: string;
   onChange: (id: string) => void;
@@ -40,6 +52,7 @@ function RoomCombobox({
   icon: React.ElementType;
   accentColor: string;
   isDestination?: boolean;
+  options?: RoomOption[];
 }) {
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState(false);
@@ -49,10 +62,10 @@ function RoomCombobox({
     const q = query.toLowerCase().trim();
     
     // Assegura que 'Entrada' seja sempre a primeira opção para Origem e Destino
-    const entradaOption = ROOM_OPTIONS.find((r) => r.id === 'T_ENTRY' || r.label.toLowerCase() === 'entrada');
-    const otherOptions = ROOM_OPTIONS.filter((r) => r.id !== 'T_ENTRY' && r.label.toLowerCase() !== 'entrada');
+    const entradaOption = options.find((r) => r.id === 'T_ENTRY' || r.label.toLowerCase() === 'entrada');
+    const otherOptions = options.filter((room) => room.id !== entradaOption?.id);
 
-    let baseOptions = ROOM_OPTIONS;
+    let baseOptions = options;
     if (isDestination) {
       baseOptions = [
         ...(entradaOption ? [entradaOption] : []),
@@ -79,12 +92,12 @@ function RoomCombobox({
       .map((item) => item.room);
 
     return scoredOptions;
-  }, [query, excludeId, isDestination]);
+  }, [query, excludeId, isDestination, options]);
 
   // Procura o selecionado considerando a opção virtual também
   const selected = value === 'banheiro' 
     ? { id: 'banheiro', label: 'Banheiro (Mais Próximo)', floor: 'terreo' as FloorLevel, blockId: 'auto' }
-    : ROOM_OPTIONS.find((r) => r.id === value);
+    : options.find((r) => r.id === value);
 
   useEffect(() => {
     function handleClick(e: MouseEvent) {
@@ -184,8 +197,9 @@ function RoomCombobox({
 }
 
 // Steps de instrução da rota
-function RouteSteps({ result }: { result: PathResult }) {
-  const steps: { icon: React.ReactNode; text: string; type: string }[] = [];
+function RouteSteps({ result, onFloorChange }: { result: PathResult; onFloorChange?: (floor: FloorLevel) => void }) {
+  const steps: { icon: React.ReactNode; text: string; type: string; nextFloor?: FloorLevel }[] = [];
+  const floorOrder: Record<FloorLevel, number> = { subsolo: -1, terreo: 0, superior: 1 };
 
   const floorLabel: Record<FloorLevel, string> = {
     terreo: 'Térreo',
@@ -195,7 +209,7 @@ function RouteSteps({ result }: { result: PathResult }) {
 
   let currentFloor: FloorLevel | null = null;
 
-  for (const node of result.path) {
+  for (const [index, node] of result.path.entries()) {
     if (node.floor !== currentFloor) {
       currentFloor = node.floor;
       steps.push({
@@ -204,26 +218,17 @@ function RouteSteps({ result }: { result: PathResult }) {
         text: `Andar: ${floorLabel[currentFloor]}`,
       });
     }
-    if (node.type === 'escada') {
-      const next = result.path[result.path.indexOf(node) + 1];
-      const dir = next && next.floor !== node.floor
-        ? (next.floor === 'superior' ? 'Suba' : 'Desça')
-        : 'Use';
+    if (node.type === 'escada' || node.type === 'rampa') {
+      const next = result.path[index + 1];
+      const nextFloor = next && next.floor !== node.floor ? next.floor : undefined;
+      const dir = nextFloor ? (floorOrder[nextFloor] > floorOrder[node.floor] ? 'Suba' : 'Desça') : 'Use';
+      const ramp = node.type === 'rampa';
+      const text = `${dir} pela ${node.type}`;
       steps.push({
-        type: 'escada',
-        icon: <span aria-hidden className="text-base">🪜</span>,
-        text: `${dir} pela escada — ${node.label ?? 'Escada'}`,
-      });
-    }
-    if (node.type === 'rampa') {
-      const next = result.path[result.path.indexOf(node) + 1];
-      const dir = next && next.floor !== node.floor
-        ? (next.floor === 'superior' ? 'Suba' : 'Desça')
-        : 'Use';
-      steps.push({
-        type: 'rampa',
-        icon: <span aria-hidden className="text-base">♿</span>,
-        text: `${dir} pela rampa — ${node.label ?? 'Rampa'}`,
+        type: node.type,
+        icon: <span aria-hidden className="text-base">{ramp ? '♿' : '🪜'}</span>,
+        text: nextFloor ? `${text} até ${floorLabel[nextFloor]}` : `${text} — ${node.label ?? (ramp ? 'Rampa' : 'Escada')}`,
+        nextFloor,
       });
     }
     if (node.type === 'sala' || node.type === 'banheiro') {
@@ -239,7 +244,7 @@ function RouteSteps({ result }: { result: PathResult }) {
 
   return (
     <ol className="flex flex-col gap-1.5 mt-3" aria-label="Passos da rota">
-      {steps.map((step, i) => (
+      {steps.map(({ nextFloor, ...step }, i) => (
         <li
           key={i}
           className={`flex items-start gap-2.5 text-[13px] leading-snug py-1.5 px-3 rounded-lg ${
@@ -249,7 +254,11 @@ function RouteSteps({ result }: { result: PathResult }) {
           }`}
         >
           {step.icon}
-          <span>{step.text}</span>
+          {nextFloor && onFloorChange ? (
+            <button type="button" className="text-left underline underline-offset-2" onClick={() => onFloorChange(nextFloor)}>
+              {step.text}
+            </button>
+          ) : <span>{step.text}</span>}
         </li>
       ))}
     </ol>
@@ -257,15 +266,27 @@ function RouteSteps({ result }: { result: PathResult }) {
 }
 
 // Componente principal 
-export default function RouteDrawer({ isOpen, onClose, onRouteChange, presentation = 'drawer', initialFromId, initialToId, suggestedToId }: RouteDrawerProps) {
-  const [fromId, setFromId] = useState(initialFromId ?? '');
+export default function RouteDrawer({ isOpen, onClose, onRouteChange, presentation = 'drawer', initialFromId, initialToId, suggestedToId, graph = CAMPUS_GRAPH, gpsPosition, wallMasks, currentFloor = 'terreo', gpsFloor = currentFloor, routeReset = 0, onFloorChange }: RouteDrawerProps) {
+  const [fromId, setFromId] = useState(initialFromId ?? GPS_ORIGIN);
   const [toId,   setToId]   = useState(initialToId ?? '');
   const [accessible, setAccessible] = useState(false);
-  const [result, setResult] = useState<PathResult | null>(null);
+  const [route, setResult] = useState<RouteResult | null>(null);
+  const result = route?.pathResult;
   const [error, setError]   = useState('');
   const [loading, setLoading] = useState(false);
 
+  const walls = wallMasks?.[gpsFloor];
+  const gpsRequest = useRef<{ destination: string; floor: FloorLevel } | null>(null);
+  const lastRouteReset = useRef(routeReset);
   const routeStarted = useRef(false);
+  const calculationTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => {
+    if (calculationTimer.current !== null) clearTimeout(calculationTimer.current);
+  }, []);
+  const routeOptions = useMemo(() => graph === CAMPUS_GRAPH ? ROOM_OPTIONS : getRouteOptions(graph.nodes), [graph]);
+  const originOptions = useMemo(() => [
+    { id: GPS_ORIGIN, label: 'Minha Localização', floor: gpsFloor }, ...routeOptions,
+  ], [gpsFloor, routeOptions]);
 
   const calculateRoute = useCallback((fromId: string, toId: string) => {
     routeStarted.current = true;
@@ -278,27 +299,46 @@ export default function RouteDrawer({ isOpen, onClose, onRouteChange, presentati
       return;
     }
 
+    gpsRequest.current = fromId === GPS_ORIGIN ? { destination: toId, floor: gpsFloor } : null;
     setLoading(true);
     setError('');
 
-    setTimeout(() => {
+    if (calculationTimer.current !== null) clearTimeout(calculationTimer.current);
+    calculationTimer.current = setTimeout(() => {
+      calculationTimer.current = null;
+      const useGps = fromId === GPS_ORIGIN;
+      const gpsGraph = useGps && gpsPosition && walls && addGpsOrigin(gpsPosition, gpsFloor, accessible, graph, walls);
+      if (useGps && !gpsGraph) {
+        setLoading(false);
+        setResult(null);
+        onRouteChange(null);
+        if (!gpsPosition) {
+          setError('Toque em Minha Localização no mapa para usar o GPS ou escolha outro local de origem.');
+        } else if (!walls) {
+          setError(walls === null ? WALL_CHECK_FAILED : WALL_CHECK_LOADING);
+        } else {
+          const mapped = accessible && findGpsSnap(gpsPosition, gpsFloor, false, graph, walls);
+          setError(mapped ? 'Não há um caminho acessível próximo da sua posição neste andar.' : OUTSIDE_MAPPED_PATHS);
+        }
+        return;
+      }
+      const activeGraph = gpsGraph || graph;
+      const originId = gpsGraph ? gpsGraph.originId : fromId;
+      const routeTo = (destination: string) => findPath(originId, destination, accessible, activeGraph);
       let path: PathResult | null = null;
       let finalToId = toId;
 
-      const isBathroomTarget = toId.toLowerCase().includes('banheiro');
-
-      if (isBathroomTarget && typeof NODE_MAP !== 'undefined') {
-        const bathroomNodes = Array.from(NODE_MAP.values()).filter(
-          (n) =>
-            n.type === 'banheiro' ||
-            n.id.toLowerCase().includes('banheiro') ||
-            n.label?.toLowerCase().includes('banheiro')
+      if (toId === 'banheiro') {
+        const bathroomNodes = graph.nodes.filter((node) =>
+          node.id !== originId && isRoutePlace(node) &&
+          (node.type === 'banheiro' || node.id.toLowerCase().includes('banheiro') ||
+            node.label?.toLowerCase().includes('banheiro'))
         );
 
         let minDistance = Infinity;
         
         for (const node of bathroomNodes) {
-          const p = findPath(fromId, node.id, accessible);
+          const p = routeTo(node.id);
           if (p && p.totalDistance < minDistance) {
             minDistance = p.totalDistance;
             path = p;
@@ -306,7 +346,7 @@ export default function RouteDrawer({ isOpen, onClose, onRouteChange, presentati
           }
         }
       } else {
-        path = findPath(fromId, toId, accessible);
+        path = routeTo(toId);
       }
 
       setLoading(false);
@@ -320,11 +360,15 @@ export default function RouteDrawer({ isOpen, onClose, onRouteChange, presentati
         setResult(null);
         onRouteChange(null);
       } else {
-        setResult(path);
-        onRouteChange({ pathResult: path, fromId, toId: finalToId, accessibleOnly: accessible });
+        const nextRoute: RouteResult = {
+          pathResult: path, fromId: originId, toId: finalToId, accessibleOnly: accessible,
+          usesGps: useGps,
+        };
+        setResult(nextRoute);
+        onRouteChange(nextRoute);
       }
     }, 50);
-  }, [accessible, onRouteChange]);
+  }, [accessible, onRouteChange, graph, gpsPosition, gpsFloor, walls]);
 
   const handleSearch = () => calculateRoute(fromId, toId);
 
@@ -342,14 +386,59 @@ export default function RouteDrawer({ isOpen, onClose, onRouteChange, presentati
     return () => clearTimeout(timer);
   }, [initialFromId, initialToId, suggestedToId, calculateRoute]);
 
-  const handleClear = () => {
+  useEffect(() => {
+    if (lastRouteReset.current === routeReset) return;
+    lastRouteReset.current = routeReset;
+    gpsRequest.current = null;
+    if (calculationTimer.current !== null) clearTimeout(calculationTimer.current);
+    calculationTimer.current = null;
+    const timer = setTimeout(() => {
+      setLoading(false);
+      setResult(null);
+      setError('');
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [routeReset]);
+
+  useEffect(() => {
+    const request = gpsRequest.current;
+    if (!request || fromId !== GPS_ORIGIN || request.destination !== toId || request.floor === gpsFloor) return;
+
+    if (calculationTimer.current !== null) clearTimeout(calculationTimer.current);
+    calculationTimer.current = null;
+    const timer = setTimeout(() => {
+      if (gpsPosition && walls !== undefined) {
+        calculateRoute(fromId, toId);
+      } else {
+        setLoading(false);
+        setError('');
+      }
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [calculateRoute, fromId, gpsPosition, gpsFloor, toId, walls]);
+
+  function clearSelectionResult() {
+    gpsRequest.current = null;
     routeStarted.current = true;
-    setFromId('');
-    setToId('');
+    if (calculationTimer.current !== null) clearTimeout(calculationTimer.current);
+    calculationTimer.current = null;
+    setLoading(false);
     setResult(null);
     setError('');
-    onRouteChange(null);
-  };
+    if (route) onRouteChange(null);
+  }
+
+  function handleClear() {
+    clearSelectionResult();
+    setFromId(initialFromId ?? GPS_ORIGIN);
+    setToId('');
+  }
+
+  const origin = result?.path[0];
+  const originWalls = origin && wallMasks?.[origin.floor];
+  const showResult = result && (!route?.usesGps || (
+    gpsPosition && origin?.floor === gpsFloor && originWalls && findGpsSnap(gpsPosition, origin.floor, accessible, graph, originWalls)
+  ));
 
   const distanceLabel = result
     ? result.totalDistance < 50
@@ -402,7 +491,8 @@ export default function RouteDrawer({ isOpen, onClose, onRouteChange, presentati
               </label>
               <RoomCombobox
                 value={fromId}
-                onChange={(id) => { routeStarted.current = true; setFromId(id); setResult(null); setError(''); }}
+                options={originOptions}
+                onChange={(id) => { clearSelectionResult(); setFromId(id); }}
                 placeholder="Selecione a sala de origem"
                 excludeId={toId}
                 icon={MapPin}
@@ -424,7 +514,8 @@ export default function RouteDrawer({ isOpen, onClose, onRouteChange, presentati
               </label>
               <RoomCombobox
                 value={toId}
-                onChange={(id) => { routeStarted.current = true; setToId(id); setResult(null); setError(''); }}
+                options={routeOptions}
+                onChange={(id) => { clearSelectionResult(); setToId(id); }}
                 placeholder="Selecione a sala de destino"
                 excludeId={fromId}
                 icon={Navigation}
@@ -439,7 +530,7 @@ export default function RouteDrawer({ isOpen, onClose, onRouteChange, presentati
               <input
                 type="checkbox"
                 checked={accessible}
-                onChange={(e) => { setAccessible(e.target.checked); setResult(null); setError(''); }}
+                onChange={(e) => { clearSelectionResult(); setAccessible(e.target.checked); }}
                 className="sr-only"
                 aria-describedby="accessible-desc"
               />
@@ -476,7 +567,7 @@ export default function RouteDrawer({ isOpen, onClose, onRouteChange, presentati
 
           <button
             onClick={handleSearch}
-            disabled={!fromId || !toId || loading}
+            disabled={!fromId || !toId || loading || (fromId === GPS_ORIGIN && Boolean(gpsPosition) && walls === undefined)}
             className="w-full flex items-center justify-center gap-2 py-3.5 px-4 bg-destaque hover:bg-destaque/90 disabled:opacity-40 disabled:cursor-not-allowed text-white font-semibold text-sm rounded-xl transition-all duration-150 shadow-[0_0_20px_rgba(0,217,255,0.25)] hover:shadow-[0_0_28px_rgba(0,217,255,0.35)] active:scale-[0.98]"
             aria-busy={loading}
           >
@@ -493,7 +584,7 @@ export default function RouteDrawer({ isOpen, onClose, onRouteChange, presentati
             )}
           </button>
 
-          {result && (
+          {showResult && result && (
             <div
               className="mero-enter"
               role="region"
@@ -515,7 +606,7 @@ export default function RouteDrawer({ isOpen, onClose, onRouteChange, presentati
                 </div>
               </div>
 
-              <RouteSteps result={result} />
+              <RouteSteps result={result} onFloorChange={onFloorChange} />
 
               <button
                 onClick={handleClear}

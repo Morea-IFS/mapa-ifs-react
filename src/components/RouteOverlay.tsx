@@ -5,6 +5,8 @@ import { useMap } from 'react-leaflet';
 import L from 'leaflet';
 import { NODE_MAP, type PathResult, type FloorLevel } from '@/data/navigationGraph';
 
+const escapeLabel = (label: string) => label.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;');
+
 interface RouteOverlayProps {
   pathResult: PathResult | null;
   fromId: string;
@@ -88,6 +90,7 @@ export default function RouteOverlay({ pathResult, fromId, toId, currentFloor }:
         opacity: 0.18,
         lineCap: 'round',
         lineJoin: 'round',
+        smoothFactor: 0,
       }).addTo(lg);
 
       // ── Linha principal da rota (tracejada) ──
@@ -97,6 +100,7 @@ export default function RouteOverlay({ pathResult, fromId, toId, currentFloor }:
         opacity: 0.95,
         lineCap: 'round',
         lineJoin: 'round',
+        smoothFactor: 0,
         dashArray: '10, 8',
       });
 
@@ -140,7 +144,7 @@ export default function RouteOverlay({ pathResult, fromId, toId, currentFloor }:
         const pos = toLatLng(node.x, node.y);
         const icon = L.divIcon({
           className: 'route-waypoint-wrapper',
-          html: `<div class="route-waypoint route-waypoint--transition" aria-label="${node.label ?? 'Transição de andar'}">
+          html: `<div class="route-waypoint route-waypoint--transition" aria-label="${escapeLabel(node.label ?? 'Transição de andar')}">
             <span class="route-waypoint-emoji">${node.type === 'rampa' ? '♿' : '🪜'}</span>
           </div>`,
           iconSize: [32, 32],
@@ -150,12 +154,12 @@ export default function RouteOverlay({ pathResult, fromId, toId, currentFloor }:
       });
 
     // ── Marcador de origem ──
-    const fromNode = NODE_MAP.get(fromId);
+    const fromNode = pathResult.path.find((node) => node.id === fromId) ?? NODE_MAP.get(fromId);
     if (fromNode && fromNode.floor === currentFloor) {
       const pos = toLatLng(fromNode.x, fromNode.y);
       const icon = L.divIcon({
         className: 'route-waypoint-wrapper',
-        html: `<div class="route-waypoint route-waypoint--origin" role="img" aria-label="Origem: ${fromNode.label ?? fromId}">
+        html: `<div class="route-waypoint route-waypoint--origin" role="img" aria-label="Origem: ${escapeLabel(fromNode.label ?? fromId)}">
           <div class="route-waypoint-dot route-waypoint-dot--origin"></div>
           <div class="route-waypoint-pulse route-waypoint-pulse--origin"></div>
           <div class="route-waypoint-label">Origem</div>
@@ -167,12 +171,12 @@ export default function RouteOverlay({ pathResult, fromId, toId, currentFloor }:
     }
 
     // ── Marcador de destino ──
-    const toNode = NODE_MAP.get(toId);
+    const toNode = pathResult.path.find((node) => node.id === toId) ?? NODE_MAP.get(toId);
     if (toNode && toNode.floor === currentFloor) {
       const pos = toLatLng(toNode.x, toNode.y);
       const icon = L.divIcon({
         className: 'route-waypoint-wrapper',
-        html: `<div class="route-waypoint route-waypoint--dest" role="img" aria-label="Destino: ${toNode.label ?? toId}">
+        html: `<div class="route-waypoint route-waypoint--dest" role="img" aria-label="Destino: ${escapeLabel(toNode.label ?? toId)}">
           <div class="route-waypoint-dot route-waypoint-dot--dest"></div>
           <div class="route-waypoint-pulse route-waypoint-pulse--dest"></div>
           <div class="route-waypoint-label">Destino</div>
