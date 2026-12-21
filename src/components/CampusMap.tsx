@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
 import { MapContainer, ImageOverlay, Marker, Popup, useMap } from 'react-leaflet';
 import L from 'leaflet';
 import Link from 'next/link';
@@ -43,8 +43,7 @@ function createMarkerIcon(color: string, label: string): L.DivIcon {
   return new L.DivIcon({
     className: 'campus-marker-wrapper',
     html: `
-      <div class="campus-marker" style="--marker-color: ${color}">
-        <div class="campus-marker-pulse"></div>
+      <div class="campus-marker mero-marker-content" style="--marker-color: ${color}">
         <div class="campus-marker-dot"></div>
         <div class="campus-marker-label">${label}</div>
       </div>
@@ -60,48 +59,22 @@ interface CampusMapProps {
 }
 
 export default function CampusMap({ floor = 'terreo', routeResult }: CampusMapProps) {
-  const [isTransitioning, setIsTransitioning] = useState(false);
-  const [displayedFloor, setDisplayedFloor] = useState<FloorLevel>(floor);
-
-  // Gerencia a transição suave entre os andares, evitando mudanças bruscas no mapa
-  useEffect(() => {
-    if (floor !== displayedFloor) {
-      const startTimer = setTimeout(() => setIsTransitioning(true), 0);
-      const endTimer = setTimeout(() => {
-        setDisplayedFloor(floor);
-        setIsTransitioning(false);
-      }, 200);
-
-      return () => {
-        clearTimeout(startTimer);
-        clearTimeout(endTimer);
-      };
-    }
-  }, [floor, displayedFloor]);
-
   const visibleBlocos = useMemo(
-    () => blocos.filter((b) => FLOOR_BLOCKS[displayedFloor].has(b.id)),
-    [displayedFloor]
+    () => blocos.filter((b) => FLOOR_BLOCKS[floor].has(b.id)),
+    [floor]
   );
 
-  const mapImage = MAP_IMAGES[displayedFloor];
+  const mapImage = MAP_IMAGES[floor];
 
   // Diminuir a opacidade dos marcadores quando uma rota estiver ativa para destacar o caminho
   const markerOpacity = routeResult ? 0.45 : 1;
 
   return (
     <div
-      className="w-full h-[70vh] min-h-100 max-h-150 md:h-125 md:min-h-100 md:max-h-137.5 rounded-2xl overflow-hidden border border-borda hover:border-borda-hover shadow-lg hover:shadow-2xl relative transition-all duration-300 campus-map-wrapper"
+      className="campus-map-wrapper"
       role="application"
-      aria-label={`Mapa interativo do campus — ${displayedFloor === 'terreo' ? 'Térreo' : displayedFloor === 'superior' ? 'Andar Superior' : 'Subsolo'}`}
+      aria-label={`Mapa interativo do campus — ${floor === 'terreo' ? 'Térreo' : floor === 'superior' ? 'Andar Superior' : 'Subsolo'}`}
     >
-      {/* Efeito de transição entre andares */}
-      <div
-        className={`absolute inset-0 bg-fundo-principal/60 z-1000 pointer-events-none transition-opacity duration-200 ${
-          isTransitioning ? 'opacity-100' : 'opacity-0'
-        }`}
-      />
-
       {/* Bloco Invisível para Leitores de Tela */}
       <div className="sr-only" aria-live="polite">
         <h2>Lista de Blocos e Navegação Alternativa</h2>
@@ -130,7 +103,7 @@ export default function CampusMap({ floor = 'terreo', routeResult }: CampusMapPr
         maxBounds={bounds}
         maxBoundsViscosity={1.0}
         zoom={0}
-        minZoom={-1}
+        minZoom={-2.25}
         maxZoom={3}
         zoomSnap={0.25}
         zoomDelta={0.5}
@@ -140,11 +113,11 @@ export default function CampusMap({ floor = 'terreo', routeResult }: CampusMapPr
         attributionControl={false}
       >
         <FitBounds />
-        <ImageOverlay url={mapImage.src} bounds={bounds} />
+        <ImageOverlay key={floor} url={mapImage.src} bounds={bounds} className="mero-map-image" />
 
         {/* Marcadores de bloco — escurecidos quando uma rota estiver ativa */}
         {visibleBlocos.map((bloco) => {
-          const pos = bloco.mapPosition[displayedFloor];
+          const pos = bloco.mapPosition[floor];
           if (!pos) return null;
 
           const lat = MAP_HEIGHT * (1 - pos.y / 100);
@@ -153,7 +126,7 @@ export default function CampusMap({ floor = 'terreo', routeResult }: CampusMapPr
 
           return (
             <Marker
-              key={`${bloco.id}-${displayedFloor}`}
+              key={`${bloco.id}-${floor}`}
               position={[lat, lng]}
               icon={createMarkerIcon(color, bloco.name)}
               opacity={markerOpacity}
@@ -182,7 +155,7 @@ export default function CampusMap({ floor = 'terreo', routeResult }: CampusMapPr
                   </div>
                   <Link
                     href={`/bloco/${bloco.id}`}
-                    className="block text-center px-4 py-2 rounded-md font-semibold text-[13px] text-white transition-all hover:scale-[1.02] hover:opacity-90"
+                    className="block rounded-md px-4 py-2 text-center text-[13px] font-semibold text-slate-950 transition-opacity hover:opacity-85"
                     style={{ backgroundColor: color }}
                   >
                     Ver Detalhes →
@@ -199,7 +172,7 @@ export default function CampusMap({ floor = 'terreo', routeResult }: CampusMapPr
             pathResult={routeResult.pathResult}
             fromId={routeResult.fromId}
             toId={routeResult.toId}
-            currentFloor={displayedFloor}
+            currentFloor={floor}
           />
         )}
       </MapContainer>

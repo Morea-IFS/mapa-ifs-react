@@ -17,7 +17,7 @@ export default function WeekView({
 
   return (
     <div>
-      <div role="tablist" aria-label="Dia da semana" className="mb-3 grid grid-cols-5 gap-1.5 lg:hidden">
+      <div role="tablist" aria-label="Dia da semana" className="mero-tab-list mb-3 grid grid-cols-5 gap-1 xl:hidden">
         {WEEKDAYS_SHORT.map((label, i) => {
           const d = i + 1;
           const n = byDay(d).length;
@@ -30,9 +30,7 @@ export default function WeekView({
               aria-controls={`painel-dia-${d}`}
               type="button"
               onClick={() => setDay(d)}
-              className={`flex min-h-14 flex-col items-center justify-center rounded-xl border text-sm font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-destaque ${
-                day === d ? 'border-destaque bg-destaque-fraco text-destaque' : 'border-borda bg-fundo-cartao text-texto-secundario'
-              }`}
+              className="mero-tab-button flex min-h-14 flex-col items-center justify-center text-sm font-semibold"
             >
               <span>{label}</span>
               <span className="text-[11px] font-normal">{today === d ? 'hoje' : `${n} ${n === 1 ? 'aula' : 'aulas'}`}</span>
@@ -41,7 +39,7 @@ export default function WeekView({
         })}
       </div>
 
-      <div className="grid gap-4 lg:grid-cols-5">
+      <div className="grid gap-3 xl:grid-cols-5">
         {WEEKDAYS_LONG.map((name, i) => {
           const d = i + 1;
           const list = byDay(d);
@@ -51,13 +49,15 @@ export default function WeekView({
               role="tabpanel"
               id={`painel-dia-${d}`}
               aria-labelledby={`tab-dia-${d}`}
-              className={`${day === d ? 'block' : 'hidden'} min-w-0 lg:block`}
+              className={`${day === d ? 'mero-enter block' : 'hidden'} min-w-0 xl:block`}
             >
-              <h3 className={`mb-2 hidden text-sm font-semibold lg:block ${today === d ? 'text-destaque' : 'text-texto-principal'}`}>
-                {name}{today === d ? ' (hoje)' : ''}
+              <h3 className="mb-2 hidden xl:block">
+                <span className="mero-room-code px-2 py-1.5" aria-current={today === d ? 'date' : undefined}>
+                  {name}{today === d ? ' (hoje)' : ''}
+                </span>
               </h3>
               {list.length === 0 ? (
-                <p className="rounded-xl border border-dashed border-borda p-4 text-sm text-texto-secundario">{emptyDay}</p>
+                <p className="rounded-md border border-dashed border-borda p-4 text-sm text-texto-secundario">{emptyDay}</p>
               ) : (
                 <ul className="flex flex-col gap-2">
                   {list.map((s, k) => (
