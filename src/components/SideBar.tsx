@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { blocos } from '@/data/blocos';
 import ThemeSwitcher from './ThemeSwitcher';
-import { CalendarClock, Map, MapPin } from 'lucide-react';
+import { CalendarClock, GraduationCap, Map, MapPin } from 'lucide-react';
 
 export default function SideBar() {
   const [isOpen, setIsOpen] = useState(false);
@@ -87,6 +87,17 @@ export default function SideBar() {
             {isActive('/horarios') && <span className="absolute left-0 top-1/2 -translate-y-1/2 w-0.75 h-5 bg-destaque rounded-r-sm" aria-hidden="true" />}
             <span className="w-5 flex justify-center" aria-hidden="true"><CalendarClock size={18} /></span>
             <span>Horários</span>
+          </Link>
+
+          <Link
+            href="/minha-grade"
+            onClick={closeSidebar}
+            className={`relative flex items-center gap-3 rounded-md px-3 py-2.5 text-sm font-medium transition-colors ${isActive('/minha-grade') ? 'bg-destaque-fraco text-destaque' : 'text-texto-secundario hover:bg-white/5 hover:text-texto-principal'}`}
+            aria-current={isActive('/minha-grade') ? 'page' : undefined}
+          >
+            {isActive('/minha-grade') && <span className="absolute left-0 top-1/2 h-5 w-0.75 -translate-y-1/2 rounded-r-sm bg-destaque" aria-hidden="true" />}
+            <span className="flex w-5 shrink-0 justify-center" aria-hidden="true"><GraduationCap size={18} /></span>
+            <span>Minha grade</span>
           </Link>
 
           <div className="px-3 pt-4 pb-2 text-[11px] font-semibold uppercase tracking-wider text-texto-auxiliar" aria-hidden="true">

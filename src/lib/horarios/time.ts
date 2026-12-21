@@ -63,8 +63,9 @@ export function nextSession<T extends Timed>(sessions: T[], now: Date): { sessio
   const sorted = [...sessions].sort((a, b) => a.weekday - b.weekday || toMinutes(a.startTime) - toMinutes(b.startTime));
   const current = sorted.find((s) => isNow(s, now));
   if (current) return { session: current, status: 'now', daysAhead: 0 };
-  const upcoming = sorted.find((s) => s.weekday > wd || (s.weekday === wd && toMinutes(s.startTime) > m)) ?? sorted[0];
-  return { session: upcoming, status: 'next', daysAhead: (upcoming.weekday - wd + 7) % 7 };
+  const upcoming = sorted.find((s) => s.weekday > wd || (s.weekday === wd && toMinutes(s.startTime) > m));
+  if (upcoming) return { session: upcoming, status: 'next', daysAhead: upcoming.weekday - wd };
+  return { session: sorted[0], status: 'next', daysAhead: 7 + sorted[0].weekday - wd };
 }
 
 /**

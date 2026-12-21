@@ -2,15 +2,15 @@
 
 import { useState } from 'react';
 import { defaultWeekday, WEEKDAYS_LONG, WEEKDAYS_SHORT, toMinutes, weekdayOf } from '@/lib/horarios/time';
-import SessionCard, { type CardSession } from './SessionCard';
+import SessionCard, { type CardSession, type DescribeSession } from './SessionCard';
 
 /**
  * A semana de aulas. No celular mostra um dia por vez (abas Seg a Sex, já no dia de hoje);
  * em telas largas mostra os cinco dias lado a lado.
  */
 export default function WeekView({
-  sessions, show, now, emptyDay,
-}: { sessions: CardSession[]; show: 'classes' | 'room'; now: Date; emptyDay: string }) {
+  sessions, show, now, emptyDay, describe,
+}: { sessions: CardSession[]; show: 'classes' | 'room'; now: Date; emptyDay: string; describe?: DescribeSession }) {
   const [day, setDay] = useState(() => defaultWeekday(now));
   const today = weekdayOf(now);
   const byDay = (d: number) => sessions.filter((s) => s.weekday === d).sort((a, b) => toMinutes(a.startTime) - toMinutes(b.startTime));
@@ -61,7 +61,7 @@ export default function WeekView({
               ) : (
                 <ul className="flex flex-col gap-2">
                   {list.map((s, k) => (
-                    <SessionCard key={`${s.startTime}-${s.room?.id ?? ''}-${k}`} session={s} show={show} now={now} />
+                    <SessionCard key={`${s.startTime}-${s.room?.id ?? ''}-${k}`} session={s} show={show} now={now} describe={describe} />
                   ))}
                 </ul>
               )}
