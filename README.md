@@ -130,6 +130,14 @@ O mapa, a consulta de horários e o planejador semanal são públicos. Antes de 
 
 ---
 
+## Verificação diária dos bancos
+
+A Vercel chama `/api/cron/supabase` uma vez por dia, às 12h UTC (9h em Sergipe). A função consulta apenas a hora do banco nos projetos MERO Grade e MERO original. A suspensão por baixa atividade continua possível no plano gratuito.
+
+Configure `CRON_SECRET`, `MERO_ORIGINAL_SUPABASE_URL` e `MERO_ORIGINAL_SUPABASE_PUBLISHABLE_KEY` no ambiente de produção da Vercel. O projeto da grade usa as variáveis de autenticação já configuradas. Aplique também o SQL de `20261221150000_mero_database_health.sql` no Supabase original. As outras migrações do diretório pertencem ao projeto MERO Grade.
+
+---
+
 ## Adicionando ou Ajustando Rotas (`/calibrar`)
 
 Para adicionar novos pontos ou ajustar conexões no mapa:
