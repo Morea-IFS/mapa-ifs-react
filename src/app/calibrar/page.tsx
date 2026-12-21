@@ -6,27 +6,26 @@
  * Como usar:
  * 1. Acesse http://localhost:3000/calibrar
  * 2. Selecione o andar, selecione o tipo de nó, clique no mapa
- * 3. Copie o JSON gerado e cole no navigationGraph.ts
+ * 3. Exporte os novos nós e arestas para incorporar ao grafo.
  */
 
-import { useState, useRef, useCallback } from 'react';
+import { useState, useRef, useCallback, useMemo } from 'react';
 import Image from 'next/image';
 import mapaTerreo   from '@/assets/mapa_geral.png';
 import mapaSuperior from '@/assets/mapa_geral_superior.png';
 import mapaSubsolo  from '@/assets/mapa_geral_subsolo.png';
-import { NAV_NODES } from '@/data/navigationGraph';
+import { NAV_EDGES, NAV_NODES, NODE_MAP, nodeDistance, type NavEdge, type NavNode } from '@/data/navigationGraph';
+import { corridorEdge, GPS_ORIGIN, insideImage } from '@/utils/routePrototype';
 import type { FloorLevel } from '@/components/FloorSwitcher';
+import type { ImagePoint } from '@/utils/gpsToImagePercent';
+import { buildAreaMesh, edgeKey, graphIslands } from '@/utils/calibrationMesh';
+import { connectStroke } from '@/utils/calibrationPencil';
 
 type NodeType = 'sala' | 'corredor' | 'escada' | 'rampa' | 'entrada' | 'juncao';
 
-interface PlacedNode {
-  id: string;
-  x: number;
-  y: number;
-  floor: FloorLevel;
-  type: NodeType;
-  label: string;
-}
+const BASE_EDGE_KEYS = new Set(NAV_EDGES.map(edgeKey));
+const ISSUE_COLORS = { solto: '#dc2626', isolado: '#ea580c' };
+const ISSUE_LABELS = { solto: 'Sem conexões', isolado: 'Fora do componente principal' };
 
 const FLOOR_IMAGES = {
   terreo:   mapaTerreo,
@@ -63,53 +62,184 @@ export default function CalibrePage() {
   const [nodeType, setNodeType] = useState<NodeType>('corredor');
   const [nodeId, setNodeId]     = useState('');
   const [nodeLabel, setNodeLabel] = useState('');
-  const [nodes, setNodes]       = useState<PlacedNode[]>([]);
+  const [nodes, setNodes]       = useState<NavNode[]>([]);
   const [hover, setHover]       = useState<{ x: number; y: number } | null>(null);
   const [copied, setCopied]     = useState(false);
   const [showExisting, setShowExisting] = useState(true);
-  const [selectedNode, setSelectedNode] = useState<PlacedNode | null>(null);
+  const [selectedNode, setSelectedNode] = useState<NavNode | null>(null);
+  const [mode, setMode] = useState<'node' | 'corridor' | 'area' | 'pencil'>('node');
+  const [polygon, setPolygon] = useState<ImagePoint[]>([]);
+  const drawingCorridor = mode === 'corridor';
+  const drawingArea = mode === 'area';
+  const drawingPencil = mode === 'pencil';
+  const [liveStroke, setLiveStroke] = useState<ImagePoint[]>([]);
+  const stroke = useRef<{ id: number; points: ImagePoint[]; startX: number; startY: number; dragging: boolean } | null>(null);
+  const [edges, setEdges] = useState<NavEdge[]>([]);
+  const [previous, setPrevious] = useState<NavNode | null>(null);
+  const [feedback, setFeedback] = useState('');
+  const counter = useRef(0);
   const imgRef = useRef<HTMLDivElement>(null);
 
-  // Nós já cadastrados neste andar (só pra servir de referência visual)
-  const existingNodes = NAV_NODES.filter((n) => n.floor === floor);
+  const existingNodes = NAV_NODES.filter((node) => node.floor === floor);
+  const allNodes = useMemo(() => new Map([...NAV_NODES, ...nodes].map((node) => [node.id, node])), [nodes]);
 
-  const handleClick = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
-    if (!imgRef.current) return;
-    const rect = imgRef.current.getBoundingClientRect();
-    const x = parseFloat(((e.clientX - rect.left) / rect.width  * 100).toFixed(2));
-    const y = parseFloat(((e.clientY - rect.top)  / rect.height * 100).toFixed(2));
+  const nextId = useCallback(() => {
+    let id: string;
+    do {
+      id = `CAL_${floor.toUpperCase()}_${++counter.current}`;
+    } while (allNodes.has(id));
+    return id;
+  }, [allNodes, floor]);
 
-    const id = nodeId.trim() || `${floor.toUpperCase().slice(0,1)}_${nodeType.toUpperCase()}_${Date.now()}`;
+  const appendToCorridor = useCallback((node: NavNode) => {
+    const edge = previous && corridorEdge(previous, node);
+    if (edge?.weight && !BASE_EDGE_KEYS.has(edgeKey(edge))) {
+      setEdges((current) => current.some((item) => edgeKey(item) === edgeKey(edge)) ? current : [...current, edge]);
+    }
+    setPrevious(node);
+  }, [previous]);
 
-    setNodes((prev) => {
-      // remove um nó com o mesmo ID se já existir, para evitar duplicatas
-      const filtered = prev.filter((n) => n.id !== id);
-      return [...filtered, { id, x, y, floor, type: nodeType, label: nodeLabel.trim() }];
-    });
+  function imagePoint(event: { clientX: number; clientY: number }): ImagePoint | null {
+    const rect = imgRef.current?.getBoundingClientRect();
+    if (!rect?.width || !rect.height) return null;
+    const point = {
+      x: Number(((event.clientX - rect.left) / rect.width * 100).toFixed(2)),
+      y: Number(((event.clientY - rect.top) / rect.height * 100).toFixed(2)),
+    };
+    return insideImage(point) ? point : null;
+  }
+
+  function placeNode({ x, y }: ImagePoint) {
+    const id = nodeId.trim() || nextId();
+    if (id === GPS_ORIGIN || allNodes.has(id)) {
+      setFeedback('Esse ID já está em uso ou é reservado. Escolha outro ou clique no nó existente para conectá-lo.');
+      return;
+    }
+    const node = { id, x, y, floor, type: nodeType, label: nodeLabel.trim() };
+    setNodes((prev) => [...prev, node]);
+    if (drawingCorridor) appendToCorridor(node);
+    setFeedback('');
     setNodeId('');
     setNodeLabel('');
-  }, [floor, nodeType, nodeId, nodeLabel]);
+  }
 
-  const handleMouseMove = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
-    if (!imgRef.current) return;
-    const rect = imgRef.current.getBoundingClientRect();
-    setHover({
-      x: parseFloat(((e.clientX - rect.left) / rect.width  * 100).toFixed(2)),
-      y: parseFloat(((e.clientY - rect.top)  / rect.height * 100).toFixed(2)),
-    });
-  }, []);
+  function handleClick(event: React.MouseEvent<HTMLDivElement>) {
+    if (drawingPencil) return;
+    const point = imagePoint(event);
+    if (!point) return;
+    if (drawingArea) {
+      setPolygon((current) => [...current, point]);
+      setFeedback('');
+    } else {
+      placeNode(point);
+    }
+  }
 
   const removeNode = (id: string) => {
     setNodes((prev) => prev.filter((n) => n.id !== id));
+    setEdges((current) => current.filter((edge) => edge.from !== id && edge.to !== id));
+    if (previous?.id === id) setPrevious(null);
     if (selectedNode?.id === id) setSelectedNode(null);
   };
 
-  // Gera o código TypeScript prontinho pra colar no navigationGraph.ts
+  const newNodes = useMemo(() => nodes.filter((node) => !NODE_MAP.has(node.id)), [nodes]);
+  const currentEdges = useMemo(() => {
+    const unique = new Map<string, NavEdge>();
+    for (const edge of edges) {
+      const key = edgeKey(edge);
+      if (BASE_EDGE_KEYS.has(key)) continue;
+      const from = allNodes.get(edge.from);
+      const to = allNodes.get(edge.to);
+      const updated = from && to && corridorEdge(from, to);
+      if (updated) unique.set(key, edge.accessible === false ? { ...updated, accessible: false } : updated);
+    }
+    return [...unique.values()];
+  }, [allNodes, edges]);
+  const islands = useMemo(() => graphIslands({
+    nodes: [...allNodes.values()], edges: [...NAV_EDGES, ...currentEdges],
+  }), [allNodes, currentEdges]);
+
+  function finishPolygon() {
+    const mesh = buildAreaMesh(polygon, floor, { nodes: [...allNodes.values()], edges: [...NAV_EDGES, ...currentEdges] }, nextId);
+    if (!mesh) {
+      setFeedback('Feche uma área com pelo menos três vértices, sem cruzar os lados.');
+      return;
+    }
+    if (!mesh.nodes.length && !mesh.edges.length) {
+      setFeedback('Nenhum ponto ou ligação nova coube nessa área. Confira o contorno e o espaçamento de 3,5%.');
+      return;
+    }
+    setNodes((current) => [...current, ...mesh.nodes]);
+    setEdges((current) => [...current, ...mesh.edges]);
+    setPolygon([]);
+    setFeedback(`Malha criada: ${mesh.nodes.length} novos nós e ${mesh.edges.length} novas arestas.`);
+  }
+
+  function cancelStroke() {
+    stroke.current = null;
+    setLiveStroke([]);
+  }
+
+  function handlePointerDown(event: React.PointerEvent<HTMLDivElement>) {
+    if (!drawingPencil || !event.isPrimary || event.button !== 0 || stroke.current) return;
+    const point = imagePoint(event);
+    if (!point) return;
+    event.currentTarget.setPointerCapture(event.pointerId);
+    stroke.current = { id: event.pointerId, points: [point], startX: event.clientX, startY: event.clientY, dragging: false };
+    setLiveStroke([point]);
+  }
+
+  function sampleStroke(event: React.PointerEvent<HTMLDivElement>) {
+    const active = stroke.current;
+    if (!active || active.id !== event.pointerId) return;
+    const point = imagePoint(event);
+    if (!point) return;
+    active.dragging ||= Math.hypot(event.clientX - active.startX, event.clientY - active.startY) >= 4;
+    if (active.dragging && nodeDistance(active.points[active.points.length - 1], point) >= 0.1) {
+      active.points.push(point);
+      setLiveStroke([...active.points]);
+    }
+  }
+
+  function handlePointerUp(event: React.PointerEvent<HTMLDivElement>) {
+    const active = stroke.current;
+    if (!active || active.id !== event.pointerId) return;
+    sampleStroke(event);
+    cancelStroke();
+    if (!active.dragging || active.points.length === 1) {
+      placeNode(active.points[0]);
+      return;
+    }
+
+    const draft = connectStroke(active.points, floor, { nodes: [...allNodes.values()], edges: [...NAV_EDGES, ...currentEdges] }, nextId);
+    if (!draft.nodes.length && !draft.edges.length) {
+      setFeedback('O traço coincide com caminhos já cadastrados.');
+      return;
+    }
+    setNodes((current) => [...current, ...draft.nodes]);
+    setEdges((current) => [...current, ...draft.edges]);
+    setFeedback(`Traço salvo: ${draft.nodes.length} novos nós e ${draft.edges.length} novas arestas.`);
+  }
+
+  function changeMode(next: typeof mode) {
+    setMode(mode === next ? 'node' : next);
+    cancelStroke();
+    setPrevious(null);
+    setPolygon([]);
+    setFeedback('');
+  }
+
   const generateTS = () => {
-    if (nodes.length === 0) return '// Nenhum nó colocado ainda.';
-    return nodes.map((n) =>
-      `  { id: '${n.id}', x: ${n.x}, y: ${n.y}, floor: '${n.floor}', type: '${n.type}'${n.label ? `, label: '${n.label}'` : ''} },`
-    ).join('\n');
+    if (!newNodes.length && !currentEdges.length) return '// Nenhum nó colocado ainda.';
+    const nodeLines = newNodes.map((n) =>
+      `  { id: ${JSON.stringify(n.id)}, x: ${n.x}, y: ${n.y}, floor: '${n.floor}', type: '${n.type}'${n.label ? `, label: ${JSON.stringify(n.label)}` : ''} },`,
+    );
+    const edgeLines = currentEdges.map((edge) =>
+      `  { from: ${JSON.stringify(edge.from)}, to: ${JSON.stringify(edge.to)}, weight: ${edge.weight}, accessible: ${edge.accessible}, calibrated: true },`,
+    );
+    return ['// Acrescente os registros aos arrays já existentes.', 'export const NAV_NODES: NavNode[] = [', ...nodeLines, '];', '',
+      '// Cada aresta é percorrida nos dois sentidos.',
+      'export const NAV_EDGES: NavEdge[] = [', ...edgeLines, '];'].join('\n');
   };
 
   const copyTS = () => {
@@ -120,11 +250,11 @@ export default function CalibrePage() {
   };
 
   const exportJSON = () => {
-    const blob = new Blob([JSON.stringify(nodes, null, 2)], { type: 'application/json' });
+    const blob = new Blob([JSON.stringify({ nodes: newNodes, edges: currentEdges }, null, 2)], { type: 'application/json' });
     const url  = URL.createObjectURL(blob);
     const a    = document.createElement('a');
     a.href     = url;
-    a.download = `nav_nodes_${floor}.json`;
+    a.download = `nav_graph_${floor}.json`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -141,7 +271,7 @@ export default function CalibrePage() {
             <h1 className="text-xl font-bold text-destaque">🗺️ Calibrador de Rotas</h1>
             <p className="text-xs text-texto-auxiliar mt-0.5">Clique no mapa para colocar nós. Coordenadas em % do tamanho da imagem.</p>
           </div>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <button
               onClick={copyTS}
               className="px-3 py-1.5 bg-destaque text-black text-xs font-bold rounded-lg hover:opacity-90 transition-opacity"
@@ -157,6 +287,7 @@ export default function CalibrePage() {
           </div>
         </div>
 
+        <p role="status" className="mb-3 min-h-10 text-sm">{feedback}</p>
         <div className="flex gap-4 flex-col lg:flex-row">
 
           {/* Painel de controles */}
@@ -169,7 +300,7 @@ export default function CalibrePage() {
                 {(['terreo', 'superior', 'subsolo'] as FloorLevel[]).map((f) => (
                   <button
                     key={f}
-                    onClick={() => setFloor(f)}
+                    onClick={() => { if (f !== floor) { setFloor(f); cancelStroke(); setPrevious(null); setPolygon([]); setFeedback(''); } }}
                     className={`flex-1 py-1.5 text-xs font-semibold rounded-lg transition-colors ${
                       floor === f ? 'bg-destaque text-black' : 'bg-fundo-principal text-texto-auxiliar hover:text-texto-principal'
                     }`}
@@ -178,6 +309,39 @@ export default function CalibrePage() {
                   </button>
                 ))}
               </div>
+            </div>
+
+            <div className="bg-fundo-cartao border border-borda rounded-xl p-3 space-y-2">
+              <button type="button" aria-pressed={drawingCorridor}
+                className="w-full rounded-lg border border-borda px-2 py-2 text-xs aria-pressed:bg-destaque-fraco"
+                onClick={() => changeMode('corridor')}>
+                Desenhar Corredor / Caminho (Auto Nós + Arestas)
+              </button>
+              {drawingCorridor && <>
+                <p className="text-xs text-texto-auxiliar">Clique em sequência pelo corredor ou pela passarela externa. Marque cada curva e clique nos nós existentes para conectar.</p>
+                <button type="button" className="text-xs text-destaque" onClick={() => setPrevious(null)}>Iniciar outro trecho</button>
+              </>}
+              <button type="button" aria-pressed={drawingArea}
+                className="w-full rounded-lg border border-borda px-2 py-2 text-xs aria-pressed:bg-destaque-fraco"
+                onClick={() => changeMode('area')}>
+                Área Transitável (Polígono Auto-Malha)
+              </button>
+              {drawingArea && <>
+                <p className="text-xs text-texto-auxiliar">Contorne o pátio e feche o polígono. A malha usa espaçamento de 3,5%.</p>
+                <div className="flex flex-wrap gap-2 text-xs">
+                  <button type="button" className="rounded border border-borda px-2 py-1 text-destaque disabled:opacity-50"
+                    disabled={polygon.length < 3} onClick={finishPolygon}>Fechar polígono</button>
+                  <button type="button" disabled={!polygon.length} className="rounded border border-borda px-2 py-1 disabled:opacity-50"
+                    onClick={() => { setPolygon((current) => current.slice(0, -1)); setFeedback(''); }}>Desfazer vértice</button>
+                </div>
+              </>}
+              <button type="button" aria-pressed={drawingPencil}
+                className="w-full rounded-lg border border-borda px-2 py-2 text-xs aria-pressed:bg-destaque-fraco"
+                onClick={() => changeMode('pencil')}>
+                Lápis (Desenho Livre)
+              </button>
+              {drawingPencil && <p className="text-xs text-texto-auxiliar">Segure e arraste para traçar um caminho. Um clique curto cria só um nó do tipo selecionado.</p>}
+              <p className="text-xs text-texto-auxiliar">Arestas geradas ({currentEdges.length})</p>
             </div>
 
             {/* Tipo de Nó */}
@@ -219,7 +383,7 @@ export default function CalibrePage() {
                 className="w-full bg-fundo-principal border border-borda rounded-lg px-2.5 py-1.5 text-xs text-texto-principal placeholder:text-texto-auxiliar outline-none focus:border-destaque"
               />
               <p className="text-[10px] text-texto-auxiliar">
-                Deixe o ID vazio para gerar automático. Clique no mapa para colocar.
+                Deixe o ID vazio para gerar automaticamente. Para reutilizar um nó, clique nele no modo corredor.
               </p>
             </div>
 
@@ -255,9 +419,12 @@ export default function CalibrePage() {
                   >
                     <span
                       className="w-2 h-2 rounded-full shrink-0"
-                      style={{ backgroundColor: TYPE_COLORS[n.type] }}
+                      style={{ backgroundColor: islands.has(n.id) ? ISSUE_COLORS[islands.get(n.id)!] : TYPE_COLORS[n.type as NodeType] }}
                     />
-                    <span className="flex-1 truncate text-texto-secundario">{n.id}</span>
+                    <span className="flex-1 truncate text-texto-secundario">
+                      {n.id}
+                      {islands.has(n.id) && <small className="block">{ISSUE_LABELS[islands.get(n.id)!]}</small>}
+                    </span>
                     <span className="text-texto-auxiliar shrink-0">{n.x},{n.y}</span>
                     <button
                       onClick={(e) => { e.stopPropagation(); removeNode(n.id); }}
@@ -284,7 +451,7 @@ export default function CalibrePage() {
               {selectedNode && (
                 <span>Selecionado: <span className="text-destaque font-bold">{selectedNode.id}</span> · {selectedNode.x},{selectedNode.y}</span>
               )}
-              <span className="ml-auto">
+              <span className="ml-auto hidden sm:inline">
                 <span className="inline-flex items-center gap-1">
                   {(Object.keys(TYPE_COLORS) as NodeType[]).map((t) => (
                     <span key={t} className="flex items-center gap-1">
@@ -296,12 +463,22 @@ export default function CalibrePage() {
               </span>
             </div>
 
+            <div className="flex flex-wrap gap-3 text-xs" aria-label="Legenda de conexões">
+              <span className="flex items-center gap-1"><span className="size-2 rounded-full" style={{ backgroundColor: ISSUE_COLORS.solto }} /> Sem conexões</span>
+              <span className="flex items-center gap-1"><span className="size-2 rounded-full" style={{ backgroundColor: ISSUE_COLORS.isolado }} /> Fora do componente principal</span>
+            </div>
+
             {/* Mapa */}
             <div
               ref={imgRef}
-              className="relative w-full cursor-crosshair rounded-xl overflow-hidden border border-borda select-none"
+              className={`relative w-full cursor-crosshair rounded-xl overflow-hidden ring-1 ring-borda select-none ${drawingPencil ? 'touch-none' : ''}`}
               onClick={handleClick}
-              onMouseMove={handleMouseMove}
+              onPointerDown={handlePointerDown}
+              onPointerMove={sampleStroke}
+              onPointerUp={handlePointerUp}
+              onPointerCancel={(event) => { if (stroke.current?.id === event.pointerId) cancelStroke(); }}
+              onLostPointerCapture={(event) => { if (stroke.current?.id === event.pointerId) cancelStroke(); }}
+              onMouseMove={(event) => { if (!drawingPencil) setHover(imagePoint(event)); }}
               onMouseLeave={() => setHover(null)}
               role="application"
               aria-label="Mapa para colocar nós de navegação"
@@ -319,16 +496,45 @@ export default function CalibrePage() {
                 viewBox="0 0 100 100"
                 preserveAspectRatio="none"
               >
-                {/* Nós existentes (referência, cinza) */}
+                {currentEdges.map((edge) => {
+                  const from = allNodes.get(edge.from)!;
+                  const to = allNodes.get(edge.to)!;
+                  return from.floor === floor && (
+                    <line key={JSON.stringify([edge.from, edge.to])} x1={from.x} y1={from.y} x2={to.x} y2={to.y}
+                      stroke={edge.accessible ? '#0284c7' : '#ea580c'} strokeWidth="0.4" />
+                  );
+                })}
+
+                {liveStroke.length > 1 && (
+                  <polyline data-pencil-preview points={liveStroke.map(({ x, y }) => `${x},${y}`).join(' ')}
+                    stroke="#0891b2" strokeWidth="0.65" strokeLinecap="round" strokeLinejoin="round" fill="none" />
+                )}
+
+                {polygon.length > 0 && <>
+                  {polygon.length > 1 && <polyline points={polygon.map(({ x, y }) => `${x},${y}`).join(' ')}
+                    fill="none" stroke="#0284c7" strokeWidth="0.45" />}
+                  {polygon.map(({ x, y }, index) => (
+                    <circle key={index} cx={x} cy={y} r="0.8" fill="#0284c7"
+                      className={index === 0 && polygon.length >= 3 ? 'pointer-events-auto cursor-pointer' : undefined}
+                      onClick={index === 0 && polygon.length >= 3 ? (event) => { event.stopPropagation(); finishPolygon(); } : undefined}>
+                      <title>{index === 0 && polygon.length >= 3 ? 'Fechar polígono' : `Vértice ${index + 1}`}</title>
+                    </circle>
+                  ))}
+                </>}
+
+                {/* Nós existentes */}
                 {showExisting && existingNodes.map((n) => (
                   <g key={`existing-${n.id}`}>
                     <circle
                       cx={n.x}
                       cy={n.y}
                       r="0.7"
-                      fill={TYPE_COLORS[n.type as NodeType] ?? '#888'}
-                      opacity="0.35"
-                    />
+                      fill={islands.has(n.id) ? ISSUE_COLORS[islands.get(n.id)!] : TYPE_COLORS[n.type as NodeType] ?? '#888'}
+                      opacity={previous?.id === n.id || islands.has(n.id) ? 1 : 0.48}
+                      className={drawingCorridor ? 'pointer-events-auto cursor-pointer' : undefined}
+                      onClick={drawingCorridor ? (event) => { event.stopPropagation(); appendToCorridor(n); } : undefined}
+                      data-connectivity={islands.get(n.id)}
+                    ><title>{[n.label || n.id, islands.has(n.id) && ISSUE_LABELS[islands.get(n.id)!]].filter(Boolean).join(' · ')}</title></circle>
                   </g>
                 ))}
 
@@ -339,16 +545,19 @@ export default function CalibrePage() {
                       cx={n.x}
                       cy={n.y}
                       r="1"
-                      fill={TYPE_COLORS[n.type]}
-                      stroke={selectedNode?.id === n.id ? '#fff' : 'rgba(0,0,0,0.5)'}
+                      fill={islands.has(n.id) ? ISSUE_COLORS[islands.get(n.id)!] : TYPE_COLORS[n.type as NodeType]}
+                      stroke={selectedNode?.id === n.id || previous?.id === n.id ? '#fff' : 'rgba(0,0,0,0.5)'}
                       strokeWidth={selectedNode?.id === n.id ? '0.5' : '0.25'}
                       opacity="0.9"
-                    />
+                      className={drawingCorridor ? 'pointer-events-auto cursor-pointer' : undefined}
+                      onClick={drawingCorridor ? (event) => { event.stopPropagation(); appendToCorridor(n); } : undefined}
+                      data-connectivity={islands.get(n.id)}
+                    ><title>{[n.label || n.id, islands.has(n.id) && ISSUE_LABELS[islands.get(n.id)!]].filter(Boolean).join(' · ')}</title></circle>
                   </g>
                 ))}
 
                 {/* Coordenadas do mouse */}
-                {hover && (
+                {hover && !drawingPencil && (
                   <>
                     <line x1={hover.x} y1="0" x2={hover.x} y2="100" stroke="#00d9ff" strokeWidth="0.15" opacity="0.4" />
                     <line x1="0" y1={hover.y} x2="100" y2={hover.y} stroke="#00d9ff" strokeWidth="0.15" opacity="0.4" />
@@ -362,7 +571,7 @@ export default function CalibrePage() {
             <div className="bg-fundo-cartao border border-borda rounded-xl p-3">
               <div className="flex items-center justify-between mb-2">
                 <p className="text-[10px] uppercase tracking-widest text-texto-auxiliar">
-                  Output TypeScript — cole em navigationGraph.ts
+                  Nós e arestas para adicionar ao grafo
                 </p>
                 <button
                   onClick={copyTS}
@@ -385,11 +594,10 @@ export default function CalibrePage() {
           <ol className="list-decimal list-inside flex flex-col gap-1">
             <li>Comece pelo <strong className="text-texto-principal">Térreo</strong> — coloque os nós de <span style={{color: TYPE_COLORS.juncao}}>Junção</span> e <span style={{color: TYPE_COLORS.corredor}}>Corredor</span> sobre os corredores centrais do mapa primeiro.</li>
             <li>Adicione as <span style={{color: TYPE_COLORS.entrada}}>Entradas</span> de cada bloco (onde o corredor entra no bloco).</li>
-            <li>Adicione as <span style={{color: TYPE_COLORS.escada}}>Escadas</span> e a <span style={{color: TYPE_COLORS.rampa}}>Rampa</span> — use exatamente os mesmos IDs que estão no <code>navigationGraph.ts</code>.</li>
+            <li>Adicione as <span style={{color: TYPE_COLORS.escada}}>Escadas</span> e a <span style={{color: TYPE_COLORS.rampa}}>Rampa</span> — clique nos nós já cadastrados para reutilizá-los.</li>
             <li>Adicione as <span style={{color: TYPE_COLORS.sala}}>Salas</span> individualmente.</li>
             <li>Repita para o <strong className="text-texto-principal">Andar Superior</strong> e <strong className="text-texto-principal">Subsolo</strong>.</li>
-            <li>Copie o output TS, substitua o array <code>NAV_NODES</code> no <code>navigationGraph.ts</code>.</li>
-            <li>Ajuste as arestas <code>NAV_EDGES</code> se algum ID foi renomeado.</li>
+            <li>Depois de revisar o traçado na planta, acrescente os nós e arestas exportados aos arrays existentes.</li>
           </ol>
         </div>
 

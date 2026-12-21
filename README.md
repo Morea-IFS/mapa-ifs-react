@@ -118,6 +118,28 @@ mapa-ifs-react/
 
 ---
 
+## Login opcional e Minha grade
+
+1. Crie um projeto Supabase dedicado às contas do MERO e aplique nele os arquivos SQL de `supabase/migrations/` em ordem.
+2. No `.env.local` e no deploy do frontend, configure `NEXT_PUBLIC_MERO_AUTH_URL` e `NEXT_PUBLIC_MERO_AUTH_PUBLISHABLE_KEY` com a URL e a chave **publishable** do novo projeto.
+3. Em **Authentication → URL Configuration**, cadastre a URL do MERO em **Site URL** e os endereços completos de `/minha-grade` para desenvolvimento e produção em **Redirect URLs**.
+4. Ative o provedor **Email** em **Authentication**. O MERO usa e-mail e senha para entrar. Mantenha a confirmação do endereço habilitada no Supabase hospedado e configure [SMTP próprio](https://supabase.com/docs/guides/auth/auth-smtp) para confirmação de cadastro e recuperação de senha dos usuários.
+5. Com o Supabase CLI local, `auth.email.enable_confirmations` pode ficar desativado (padrão local) para entrar logo após criar a conta. O e-mail de recuperação fica disponível na caixa local do Supabase.
+
+O mapa, a consulta de horários e o planejador semanal são públicos. Antes de entrar, o rascunho fica no navegador. Ao entrar, o MERO reúne o rascunho do semestre com as matérias da conta e guarda as escolhas por turma, grupo, professor e semestre. O mapa usa a grade da conta e os horários da API para abrir a rota a partir da entrada do campus.
+
+A grade pessoal usa a versão ativa publicada pela API de horários. Uma nova publicação inicia a grade vazia, inclusive quando o semestre continua o mesmo. O botão **Limpar grade** remove as matérias da publicação atual após confirmação.
+
+---
+
+## Verificação diária dos bancos
+
+A Vercel chama `/api/cron/supabase` uma vez por dia, às 12h UTC (9h em Sergipe). A função consulta apenas a hora do banco nos projetos MERO Grade e MERO original. A suspensão por baixa atividade continua possível no plano gratuito.
+
+Configure `CRON_SECRET`, `MERO_ORIGINAL_SUPABASE_URL` e `MERO_ORIGINAL_SUPABASE_PUBLISHABLE_KEY` no ambiente de produção da Vercel. O projeto da grade usa as variáveis de autenticação já configuradas. Aplique também o SQL de `20261221150000_mero_database_health.sql` no Supabase original. As outras migrações do diretório pertencem ao projeto MERO Grade.
+
+---
+
 ## Adicionando ou Ajustando Rotas (`/calibrar`)
 
 Para adicionar novos pontos ou ajustar conexões no mapa:
@@ -126,6 +148,20 @@ Para adicionar novos pontos ou ajustar conexões no mapa:
 2. Selecione o andar e o tipo de nó (`Sala`, `Corredor`, `Junção`, `Escada`, etc.).
 3. Clique sobre o mapa para posicionar os pontos e obter as coordenadas exatas `(x%, y%)`.
 4. Copie o trecho de código TypeScript gerado e cole em `src/data/navigationGraph.ts`.
+
+---
+
+## Protótipo de GPS e grafo
+
+Abra o mapa em HTTPS ou em `http://localhost:3000`. Toque em **Minha Localização** e permita o acesso para mostrar sua posição. Confirme o andar, escolha um destino e clique em **Traçar Rota**. A busca do mapa abre com **Minha Localização** como origem, que pode ser trocada por outro local.
+
+A transformação em `src/utils/gpsToImagePercent.ts` usa os três pontos de controle calibrados na planta do térreo. O protótipo usa a planta do andar selecionado para projetar a origem na aresta visível mais próxima, num raio de 18 pontos percentuais. Um único pixel com os três canais RGB abaixo de 110 bloqueia a projeção. O canvas lê a resolução nativa da planta. Se todas as candidatas estiverem bloqueadas, o mapa pede que a pessoa se aproxime de um caminho mapeado. Dentro de uma sala com contorno cadastrado, a rota parte do nó da sala e segue pela sua ligação com o corredor. Para salas sem contorno, o GPS só usa o nó da sala se houver linha de visão livre e a distância for inferior a quatro pontos percentuais. O teste usa os pixels da planta e se aplica à projeção inicial do GPS. Passe pelo menos um ponto em cada curva ao desenhar.
+
+Em `/calibrar`, ative **Desenhar Corredor / Caminho (Auto Nós + Arestas)** e clique em sequência no caminho ou nos nós existentes. Use **Iniciar outro trecho** para interromper a sequência. Use **Copiar TypeScript** ou **Exportar JSON** para incorporar novas calibrações ao grafo dos três pisos em `src/data/navigationGraph.ts`, que o mapa carrega por padrão.
+
+Para mapear um pátio, use **Área Transitável (Polígono Auto-Malha)**, marque o contorno e clique em **Fechar polígono**. A malha tem passo de 3,5% e liga os nós da borda a pontos existentes a menos de 4% no mesmo andar. Os segmentos internos ficam no polígono. Confira as ligações curtas para pontos fora dele antes de exportar. Vermelho indica um nó sem arestas e laranja indica um trecho sem ligação ao componente da entrada do campus.
+
+No modo **Lápis (Desenho Livre)**, clique para criar um nó ou mantenha o botão pressionado e arraste para desenhar um caminho. O calibrador simplifica o risco com tolerância de 0,8 ponto percentual e liga cruzamentos e aproximações abaixo de 2,5 pontos percentuais no mesmo andar. Revise os atalhos curtos na planta antes de exportar.
 
 ---
 

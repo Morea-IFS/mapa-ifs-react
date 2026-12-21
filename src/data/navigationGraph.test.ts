@@ -6,7 +6,8 @@ import {
   findPath,
   ROOM_OPTIONS,
   NavNode,
-  RoomOption
+  RoomOption,
+  preferCalibratedEdges,
 } from './navigationGraph';
 
 describe('Validação de Integridade do Grafo (Data Integrity)', () => {
@@ -41,14 +42,18 @@ describe('Validação de Integridade do Grafo (Data Integrity)', () => {
     });
   });
 
-  test('Opções de Salas (ROOM_OPTIONS) devem conter apenas nós válidos do tipo sala com label', () => {
+  test('seletores do mapa oficial exibem locais identificáveis e omitem pontos de passagem', () => {
     expect(ROOM_OPTIONS.length).toBeGreaterThan(0);
     ROOM_OPTIONS.forEach((room: RoomOption) => {
       const node = NODE_MAP.get(room.id);
       expect(node).toBeDefined();
-      expect(node?.type).toBe('sala');
-      expect(node?.label).toBeTruthy();
+      expect(['corredor', 'juncao']).not.toContain(node?.type);
+      expect(room.id).not.toMatch(/^CAL_/);
+      expect(room.label).toBeTruthy();
     });
+    expect(ROOM_OPTIONS.map(({ id }) => id)).toEqual(expect.arrayContaining([
+      'T_ENTRY', 'T_Entrada_W', 'T_Rampa', 'T_Banheiro_1', 'T_G06', 'T_H01',
+    ]));
   });
 });
 
@@ -126,9 +131,16 @@ describe('Algoritmo A* - Busca de Rotas (findPath)', () => {
     }
   });
 
-  test('Modo Acessível: DEVE falhar (retornar null) para locais isolados sem rampa ou elevador', () => {
-    const result = findPath('T_ENTRY', 'SUB_D14', true);
-    expect(result).toBeNull();
+  test.each([
+    ['T_ENTRY', 'SUB_D14', 'subsolo', 'CAL_SUBSOLO_413'],
+    ['SUB_D14', 'T_ENTRY', 'terreo', 'CAL_TERREO_400'],
+    ['T_Galpao', 'SUB_Galpao', 'subsolo', 'CAL_SUBSOLO_402'],
+    ['SUB_Galpao', 'T_Galpao', 'terreo', 'CAL_TERREO_401'],
+  ])('com baixa mobilidade, usa a rampa de %s para %s', (origin, destination, floor, ramp) => {
+    const result = findPath(origin, destination, true);
+    expect(result?.floorChanges).toEqual([{ floor, nodeId: ramp, type: 'rampa' }]);
+    expect(result?.path.some((node) => node.type === 'escada')).toBe(false);
+    expect(ROOM_OPTIONS.some((option) => option.id === ramp)).toBe(false);
   });
 
   test('Navegação entre extremidades do Campus', () => {
@@ -141,4 +153,55 @@ describe('Algoritmo A* - Busca de Rotas (findPath)', () => {
       expect(result.totalDistance).toBeGreaterThan(0);
     }
   });
+});
+test('a malha incorporada ao grafo substitui atalhos cobertos e preserva a rampa entre pisos', () => {
+  const ground: NavNode = { id: 'a', x: 10, y: 10, floor: 'terreo', type: 'sala' };
+  const corner: NavNode = { ...ground, id: 'CAL_TERREO_1', y: 20, type: 'corredor' };
+  const ramp: NavNode = { ...ground, id: 'r', x: 20, type: 'rampa' };
+  const upstairs: NavNode = { ...ramp, id: 'up', floor: 'superior' };
+  const entrance: NavNode = { ...ground, id: 'entry', x: 5, type: 'entrada' };
+  const straight = { from: ground.id, to: ramp.id, weight: 1 };
+  const nodes = [ground, corner, ramp, upstairs, entrance];
+  const edges = [straight, { from: corner.id, to: ground.id }, { from: ramp.id, to: corner.id },
+    { from: ramp.id, to: upstairs.id }, { from: entrance.id, to: ground.id }];
+
+  const graph = preferCalibratedEdges({ nodes, edges });
+  expect(graph.edges).not.toContain(straight);
+  expect(findPath(entrance.id, upstairs.id, true, graph)?.path.map(({ id }) => id))
+    .toEqual([entrance.id, ground.id, corner.id, ramp.id, upstairs.id]);
+
+  const restricted = preferCalibratedEdges({ nodes, edges: edges.map((edge) =>
+    edge.from === corner.id ? { ...edge, accessible: false } : edge,
+  ) });
+  expect(restricted.edges).toContain(straight);
+  expect(findPath(ground.id, ramp.id, true, restricted)?.path.map(({ id }) => id))
+    .toEqual([ground.id, ramp.id]);
+});
+
+test('a calibração permanente conecta a faixa do Subsolo ao corredor e ao restante do campus', () => {
+  const island = 'CAL_SUBSOLO_612';
+  expect(NODE_MAP.get(island)).toMatchObject({ x: 56.93, y: 63.66, floor: 'subsolo' });
+  expect(buildAdjacency(false).get(island)).toEqual(expect.arrayContaining([
+    expect.objectContaining({ id: 'SUB_CORRIDOR' }),
+    expect.objectContaining({ id: 'CAL_SUBSOLO_593' }),
+  ]));
+  expect(findPath('T_ENTRY', island)?.path.at(-1)?.id).toBe(island);
+  expect(findPath(island, 'SUB_D14')?.path.at(-1)?.id).toBe('SUB_D14');
+});
+
+test('a rota MOREA → Oficina compara a escada F/D com a rampa conforme o filtro', () => {
+  const stairs = findPath('T_F05', 'SUB_F15', false);
+  const ramp = findPath('T_F05', 'SUB_F15', true);
+  expect(stairs?.floorChanges).toEqual([{ floor: 'subsolo', nodeId: 'SUB_F_Escada', type: 'escada' }]);
+  expect(stairs?.path.slice(-7).map(({ id }) => id)).toEqual([
+    'CAL_TERREO_309', 'T_F_Escada_SUB', 'SUB_F_Escada', 'CAL_SUBSOLO_571',
+    'CAL_SUBSOLO_570', 'CAL_SUBSOLO_569', 'SUB_F15',
+  ]);
+  expect(ramp?.floorChanges).toEqual([{ floor: 'subsolo', nodeId: 'CAL_SUBSOLO_402', type: 'rampa' }]);
+  expect(stairs!.totalDistance).toBeLessThan(ramp!.totalDistance);
+  expect(buildAdjacency(false).get('T_F_Escada_SUB')).toContainEqual({ id: 'SUB_F_Escada', weight: 2, accessible: false });
+  expect(buildAdjacency(true).has('T_F_Escada_SUB')).toBe(false);
+  expect(buildAdjacency(false).get('CAL_SUBSOLO_570')).toEqual(expect.arrayContaining([
+    expect.objectContaining({ id: 'CAL_SUBSOLO_571' }), expect.objectContaining({ id: 'SUB_JUNCTION_F' }),
+  ]));
 });

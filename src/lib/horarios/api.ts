@@ -57,6 +57,12 @@ export interface Period { code: string; startTime: string; endTime: string }
 export interface PageMeta { page: number; pageSize: number; total: number; totalPages: number }
 export interface SessionsPage { semester: string; data: SessionWithRoom[]; meta: PageMeta }
 
+export interface PublishedSchedule {
+  semester: string;
+  revision: string;
+  activatedAt: string;
+}
+
 type Params = Record<string, string | number | boolean | undefined>;
 
 const TTL_MS = 5 * 60_000;
@@ -83,12 +89,12 @@ function kindFor(status: number): ApiErrorKind {
   return 'server';
 }
 
-async function doFetch<T>(url: string): Promise<T> {
+async function doFetch<T>(url: string, cache?: RequestCache): Promise<T> {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
   let res: Response;
   try {
-    res = await fetch(url, { headers: { accept: 'application/json' }, signal: ctrl.signal });
+    res = await fetch(url, { headers: { accept: 'application/json' }, signal: ctrl.signal, cache });
   } catch {
     throw new HorariosApiError('offline', null, 'Não foi possível falar com a API de horários.');
   } finally {
@@ -102,19 +108,20 @@ async function doFetch<T>(url: string): Promise<T> {
   }
 }
 
-export async function request<T>(path: string, params: Params = {}): Promise<T> {
+export async function request<T>(path: string, params: Params = {}, revision?: string): Promise<T> {
   const url = buildUrl(path, params);
-  const hit = cache.get(url);
+  const key = revision ? `${url}#${revision}` : url;
+  const hit = cache.get(key);
   if (hit && Date.now() - hit.at < TTL_MS) return hit.value as T;
-  const pending = inflight.get(url);
+  const pending = inflight.get(key);
   if (pending) return pending as Promise<T>;
   const p = doFetch<T>(url)
     .then((value) => {
-      cache.set(url, { at: Date.now(), value });
+      cache.set(key, { at: Date.now(), value });
       return value;
     })
-    .finally(() => inflight.delete(url));
-  inflight.set(url, p);
+    .finally(() => inflight.delete(key));
+  inflight.set(key, p);
   return p;
 }
 
@@ -133,15 +140,27 @@ export async function getAvailability(p: { date: string; start: string; end: str
   const res = await request<Availability>('/availability', { ...p, pageSize: 100 });
   return { ...res, data: res.data.filter(({ room }) => isListedRoom(room)) };
 }
-export async function listClasses(): Promise<ClassInfo[]> {
-  return (await request<{ data: ClassInfo[] }>('/classes')).data;
+export async function listClasses(revision?: string): Promise<ClassInfo[]> {
+  return (await request<{ data: ClassInfo[] }>('/classes', {}, revision)).data;
 }
 export const getPeriods = () => request<{ semester: string; data: Period[] }>('/periods');
 export async function listPeriods(): Promise<Period[]> {
   return (await getPeriods()).data;
 }
-export const searchSessions = (p: { q?: string; classCode?: string; weekday?: number; page?: number; pageSize?: number }) =>
-  request<SessionsPage>('/sessions', p);
+export const searchSessions = (p: { q?: string; classCode?: string; weekday?: number; page?: number; pageSize?: number }, revision?: string) =>
+  request<SessionsPage>('/sessions', p, revision);
+
+export async function getPublishedSchedule(): Promise<PublishedSchedule> {
+  const response = await doFetch<{ schedule?: { semester?: string; contentSha256?: string; activatedAt?: string } }>(
+    buildUrl('/metadata/current'), 'no-store',
+  );
+  const { semester, contentSha256, activatedAt } = response?.schedule ?? {};
+  const timestamp = Date.parse(activatedAt ?? '');
+  if (!semester || !/^\d{4}\.[12]$/.test(semester) || !contentSha256 || !/^[a-f0-9]{64}$/.test(contentSha256) || !Number.isFinite(timestamp)) {
+    throw new HorariosApiError('server', null, 'A API não informou a versão publicada da grade.');
+  }
+  return { semester, revision: `${contentSha256}:${timestamp}`, activatedAt: new Date(timestamp).toISOString() };
+}
 
 /** Mensagem amigável para cada tipo de erro. */
 export function describeError(e: unknown): { title: string; hint: string } {

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { Building2, DoorOpen, GraduationCap, Search } from 'lucide-react';
+import CampusHeader from '@/components/CampusHeader';
 import { getPeriods } from '@/lib/horarios/api';
 import { useApi } from '@/lib/horarios/useApi';
 import { parseState, STORAGE_KEY, toSearch, toStored, type View, type ViewState } from '@/lib/horarios/viewState';
@@ -71,28 +72,25 @@ export default function HorariosApp() {
 
   const panel = (id: View, children: React.ReactNode) =>
     visited.includes(id) && (
-      <div key={id} role="tabpanel" id={`painel-${id}`} aria-labelledby={`aba-${id}`} hidden={state.view !== id}>
+      <div key={id} role="tabpanel" id={`painel-${id}`} aria-labelledby={`aba-${id}`} hidden={state.view !== id} className="mero-tab-panel">
         {children}
       </div>
     );
 
   return (
-    <div className="mx-auto min-h-screen max-w-300 p-4 pb-16 md:p-8">
-      <header className="py-10 pb-6 text-center">
-        <h1 className="mb-2 bg-linear-to-br from-destaque via-indigo-500 to-purple-500 bg-clip-text text-3xl font-bold tracking-tight text-transparent md:text-5xl">
-          Horários
-        </h1>
-        <p className="mx-auto max-w-xl text-[0.95rem] text-texto-secundario">
-          Veja quais salas estão livres, a semana de cada sala ou da sua turma, e onde é cada aula.
+    <div className="mx-auto min-h-screen max-w-340 px-4 pb-14 pt-4 sm:px-6 sm:pt-6 lg:px-8 lg:pt-8">
+      <CampusHeader
+        title="Horários"
+        eyebrow={periods.data ? `Semestre ${periods.data.semester}` : 'IFS · Campus Lagarto'}
+        variant="schedule"
+      >
+        <p className="max-w-lg text-sm leading-relaxed text-texto-secundario sm:text-base">
+          Consulte salas livres, horários de turmas e locais de aula.
         </p>
-        {periods.data && (
-          <p className="mt-3 inline-block rounded-full border border-borda bg-fundo-cartao px-3 py-1 text-xs text-texto-secundario">
-            Semestre {periods.data.semester}, previsão pela grade regular
-          </p>
-        )}
-      </header>
+        {periods.data && <p className="mt-2 text-xs text-texto-secundario">Previsão pela grade regular</p>}
+      </CampusHeader>
 
-      <div role="tablist" aria-label="Como você quer consultar" className="mx-auto mb-6 grid max-w-3xl grid-cols-2 gap-2 md:grid-cols-4">
+      <div role="tablist" aria-label="Como você quer consultar" className="mero-tab-list mero-enter mb-5 grid grid-cols-2 gap-1.5 md:grid-cols-4">
         {TABS.map(({ id, label, icon: Icon }) => (
           <button
             key={id}
@@ -102,9 +100,7 @@ export default function HorariosApp() {
             aria-controls={`painel-${id}`}
             type="button"
             onClick={() => go(id)}
-            className={`flex min-h-14 items-center justify-center gap-2 rounded-xl border px-3 text-sm font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-destaque ${
-              state.view === id ? 'border-destaque bg-destaque-fraco text-destaque' : 'border-borda bg-fundo-cartao text-texto-secundario hover:border-borda-hover hover:text-texto-principal'
-            }`}
+            className="mero-tab-button flex min-h-12 items-center justify-center gap-2 px-2 text-sm font-semibold"
           >
             <Icon size={18} aria-hidden />
             {label}

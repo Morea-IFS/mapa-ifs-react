@@ -1,23 +1,23 @@
 'use client';
 
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { defaultWeekday, WEEKDAYS_LONG, WEEKDAYS_SHORT, toMinutes, weekdayOf } from '@/lib/horarios/time';
-import SessionCard, { type CardSession } from './SessionCard';
+import SessionCard, { type CardSession, type DescribeSession } from './SessionCard';
 
 /**
- * A semana de aulas. No celular mostra um dia por vez (abas Seg a Sex, já no dia de hoje);
- * em telas largas mostra os cinco dias lado a lado.
+ * A semana de aulas em abas ou em cinco colunas, conforme a largura disponível.
  */
 export default function WeekView({
-  sessions, show, now, emptyDay,
-}: { sessions: CardSession[]; show: 'classes' | 'room'; now: Date; emptyDay: string }) {
-  const [day, setDay] = useState(() => defaultWeekday(now));
+  sessions, show, now, emptyDay, describe, initialDay,
+}: { sessions: CardSession[]; show: 'classes' | 'room'; now: Date; emptyDay: string; describe?: DescribeSession; initialDay?: number }) {
+  const id = useId();
+  const [day, setDay] = useState(() => initialDay ?? defaultWeekday(now));
   const today = weekdayOf(now);
   const byDay = (d: number) => sessions.filter((s) => s.weekday === d).sort((a, b) => toMinutes(a.startTime) - toMinutes(b.startTime));
 
   return (
-    <div>
-      <div role="tablist" aria-label="Dia da semana" className="mb-3 grid grid-cols-5 gap-1.5 lg:hidden">
+    <div className="mero-week">
+      <div role="tablist" aria-label="Dia da semana" className="mero-week-tabs mero-tab-list mb-3 grid grid-cols-5 gap-1">
         {WEEKDAYS_SHORT.map((label, i) => {
           const d = i + 1;
           const n = byDay(d).length;
@@ -25,14 +25,12 @@ export default function WeekView({
             <button
               key={label}
               role="tab"
-              id={`tab-dia-${d}`}
+              id={`${id}-tab-${d}`}
               aria-selected={day === d}
-              aria-controls={`painel-dia-${d}`}
+              aria-controls={`${id}-panel-${d}`}
               type="button"
               onClick={() => setDay(d)}
-              className={`flex min-h-14 flex-col items-center justify-center rounded-xl border text-sm font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-destaque ${
-                day === d ? 'border-destaque bg-destaque-fraco text-destaque' : 'border-borda bg-fundo-cartao text-texto-secundario'
-              }`}
+              className="mero-tab-button flex min-h-14 flex-col items-center justify-center text-sm font-semibold"
             >
               <span>{label}</span>
               <span className="text-[11px] font-normal">{today === d ? 'hoje' : `${n} ${n === 1 ? 'aula' : 'aulas'}`}</span>
@@ -41,7 +39,7 @@ export default function WeekView({
         })}
       </div>
 
-      <div className="grid gap-4 lg:grid-cols-5">
+      <div className="mero-week-days grid gap-3">
         {WEEKDAYS_LONG.map((name, i) => {
           const d = i + 1;
           const list = byDay(d);
@@ -49,19 +47,22 @@ export default function WeekView({
             <section
               key={name}
               role="tabpanel"
-              id={`painel-dia-${d}`}
-              aria-labelledby={`tab-dia-${d}`}
-              className={`${day === d ? 'block' : 'hidden'} min-w-0 lg:block`}
+              id={`${id}-panel-${d}`}
+              aria-labelledby={`${id}-tab-${d}`}
+              data-selected={day === d}
+              className="mero-week-day min-w-0"
             >
-              <h3 className={`mb-2 hidden text-sm font-semibold lg:block ${today === d ? 'text-destaque' : 'text-texto-principal'}`}>
-                {name}{today === d ? ' (hoje)' : ''}
+              <h3 className="mero-week-day-title mb-2">
+                <span className="mero-room-code px-2 py-1.5" aria-current={today === d ? 'date' : undefined}>
+                  {name}{today === d ? ' (hoje)' : ''}
+                </span>
               </h3>
               {list.length === 0 ? (
-                <p className="rounded-xl border border-dashed border-borda p-4 text-sm text-texto-secundario">{emptyDay}</p>
+                <p className="rounded-md border border-dashed border-borda p-4 text-sm text-texto-secundario">{emptyDay}</p>
               ) : (
                 <ul className="flex flex-col gap-2">
                   {list.map((s, k) => (
-                    <SessionCard key={`${s.startTime}-${s.room?.id ?? ''}-${k}`} session={s} show={show} now={now} />
+                    <SessionCard key={`${s.startTime}-${s.room?.id ?? ''}-${k}`} session={s} show={show} now={now} describe={describe} />
                   ))}
                 </ul>
               )}

@@ -6,6 +6,7 @@ import { isNow, periodsLabel, WEEKDAYS_LONG } from '@/lib/horarios/time';
 import { placeText, RouteLink } from './RoomName';
 
 export type CardSession = Session & { room?: Room };
+export type DescribeSession = (session: CardSession) => ReturnType<typeof cardText>;
 
 /**
  * Uma aula. `show` diz o que complementa o título:
@@ -13,23 +14,23 @@ export type CardSession = Session & { room?: Room };
  *  - "room": a sala, com o link para o mapa (visão de turma e busca).
  */
 export default function SessionCard({
-  session, show, showDay = false, now = null,
-}: { session: CardSession; show: 'classes' | 'room'; showDay?: boolean; now?: Date | null }) {
-  const { title, details } = cardText(session.lines, session.classCodes);
+  session, show, showDay = false, now = null, describe,
+}: { session: CardSession; show: 'classes' | 'room'; showDay?: boolean; now?: Date | null; describe?: DescribeSession }) {
+  const { title, details } = describe ? describe(session) : cardText(session.lines, session.classCodes);
   const live = now ? isNow(session, now) : false;
   const kind = KIND_LABEL[session.kind];
   const where = session.room ? placeText(session.room.name) : null;
 
   return (
     <li
-      className={`flex gap-3 rounded-xl border p-3 ${live ? 'border-destaque bg-destaque/5' : 'border-borda bg-fundo-cartao'}`}
+      className="mero-surface flex gap-2.5 p-3"
       aria-current={live ? 'time' : undefined}
     >
-      <div className="w-12 shrink-0 text-right tabular-nums leading-tight">
+      <div className="shrink-0 text-right font-mono tabular-nums leading-tight">
         <p className="text-sm font-semibold text-texto-principal">{session.startTime}</p>
         <p className="text-xs text-texto-auxiliar">{session.endTime}</p>
       </div>
-      <div className={`w-0.5 shrink-0 self-stretch rounded-full ${live ? 'bg-destaque' : 'bg-borda-hover'}`} aria-hidden />
+      <div className={`w-0.5 shrink-0 self-stretch ${live ? 'bg-destaque' : 'bg-borda-hover'}`} aria-hidden />
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <p className="text-[15px] font-semibold leading-snug text-texto-principal">{title}</p>

@@ -51,7 +51,7 @@ jest.mock('@/components/RouteDrawer', () => ({
             onRouteChange({
               fromId: '1',
               toId: '2',
-              pathResult: { floorChanges: [] },
+              pathResult: { path: [{ id: '1', floor: 'terreo' }], floorChanges: [] },
             })
           }
         >

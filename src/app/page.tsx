@@ -1,21 +1,32 @@
 'use client';
 
-import { Suspense, useState, useCallback } from 'react';
+import { Suspense, useState, useCallback, useMemo, useRef, useEffect, type CSSProperties } from 'react';
 import dynamic from 'next/dynamic';
 import { useSearchParams } from 'next/navigation';
 import { blocos } from '@/data/blocos';
 import Link from 'next/link';
-import { ArrowRight, CalendarClock, Navigation } from 'lucide-react';
+import { ArrowRight, CalendarClock, GraduationCap, LocateFixed, Navigation } from 'lucide-react';
+import CampusHeader from '@/components/CampusHeader';
 import FloorSwitcher, { type FloorLevel } from '@/components/FloorSwitcher';
 import RouteDrawer, { type RouteResult } from '@/components/RouteDrawer';
-import { NAV_NODES, NODE_MAP } from '@/data/navigationGraph';
+import { CAMPUS_GRAPH } from '@/data/navigationGraph';
+import { getRoomPlace } from '@/data/horariosRooms';
+import { subjectOf } from '@/lib/minha-grade/grade';
+import { WEEKDAYS_LONG } from '@/lib/horarios/time';
+import { useMeroUser } from '@/lib/minha-grade/auth';
+import { useUpcoming } from '@/lib/minha-grade/useUpcoming';
+import { gpsToImagePercent, type ImagePoint } from '@/utils/gpsToImagePercent';
+import { findGpsSnap, insideImage, OUTSIDE_MAPPED_PATHS, WALL_CHECK_FAILED, WALL_CHECK_LOADING } from '@/utils/routePrototype';
+import { useWallMasks } from '@/utils/useWallMasks';
+
+const GPS_FLOOR_LABELS: Record<FloorLevel, string> = { subsolo: 'Subsolo', terreo: 'Térreo', superior: 'Superior' };
 
 const CampusMap = dynamic(() => import('@/components/CampusMap'), {
   ssr: false,
   loading: () => (
-    <div className="w-full h-[70vh] min-h-100 max-h-150 md:h-125 md:min-h-100 md:max-h-137.5 rounded-2xl overflow-hidden border border-borda shadow-lg relative flex items-center justify-center bg-fundo-secundario text-texto-auxiliar">
+    <div className="campus-map-wrapper flex items-center justify-center bg-fundo-secundario text-texto-secundario">
       <div className="flex flex-col items-center gap-3">
-        <div className="w-8 h-8 border-2 border-destaque border-t-transparent rounded-full animate-spin" />
+        <div className="size-6 border-2 border-destaque border-t-transparent motion-safe:animate-spin" aria-hidden="true" />
         <span className="text-sm">Carregando mapa interativo...</span>
       </div>
     </div>
@@ -26,43 +37,107 @@ function MapaGeralContent() {
   // /?destino=S_B07 (vindo da página de horários): já sai com a rota da Entrada até a sala
   const searchParams = useSearchParams();
   const destino = searchParams?.get('destino') ?? null;
-  const initialToId = destino && destino !== 'T_ENTRY' && NODE_MAP.has(destino) ? destino : undefined;
+  const initialToId = destino && destino !== 'T_ENTRY' && CAMPUS_GRAPH.nodes.some((node) => node.id === destino) ? destino : undefined;
+
+  const { user } = useMeroUser();
+  const { lesson, failed } = useUpcoming(user?.id);
+  const upcomingSubject = lesson ? subjectOf(lesson.session, '') : null;
+  const suggestedToId = lesson && !lesson.ambiguousRoom ? getRoomPlace(lesson.session.room.name)?.nodeId : undefined;
 
   const [currentFloor, setCurrentFloor] = useState<FloorLevel>('terreo');
-  const [routeResult, setRouteResult] = useState<RouteResult | null>(null);
+  const [gpsFloor, setGpsFloor] = useState<FloorLevel>('terreo');
+  const [routeReset, setRouteReset] = useState(0);
+  const [calculatedRoute, setRouteResult] = useState<RouteResult | null>(null);
+  const [gpsPosition, setGpsPosition] = useState<ImagePoint | null>(null);
+  const [tracking, setTracking] = useState(false);
+  const [gpsMessage, setGpsMessage] = useState('');
+  const watchId = useRef<number | null>(null);
+  const wallMasks = useWallMasks(gpsFloor, Boolean(gpsPosition));
+  const walls = wallMasks[gpsFloor];
+  const gpsSnap = useMemo(() => gpsPosition && walls && findGpsSnap(gpsPosition, gpsFloor, false, CAMPUS_GRAPH, walls),
+    [gpsPosition, walls, gpsFloor]);
+  const routeOrigin = calculatedRoute?.pathResult.path[0];
+  const originWalls = routeOrigin && wallMasks[routeOrigin.floor];
+  const routeResult = calculatedRoute?.usesGps && (
+    !gpsPosition || routeOrigin?.floor !== gpsFloor || !originWalls ||
+    !findGpsSnap(gpsPosition, routeOrigin.floor, calculatedRoute.accessibleOnly, CAMPUS_GRAPH, originWalls)
+  ) ? null : calculatedRoute;
+  const snapMessage = !gpsPosition ? null
+    : walls === undefined ? WALL_CHECK_LOADING
+    : walls === null ? WALL_CHECK_FAILED
+    : !gpsSnap ? OUTSIDE_MAPPED_PATHS : null;
+
+  function stopWatching() {
+    if (watchId.current !== null) navigator.geolocation.clearWatch(watchId.current);
+    watchId.current = null;
+  }
+
+  useEffect(() => stopWatching, []);
+
+  function showPosition(lat: number, lng: number, message: string) {
+    const point = gpsToImagePercent({ lat, lng });
+    const inside = point && insideImage(point);
+    setGpsPosition(inside ? point : null);
+    setGpsMessage(inside ? message : 'A posição está fora da planta calibrada.');
+  }
+
+  function toggleLocation() {
+    if (tracking) {
+      stopWatching();
+      setTracking(false);
+      setGpsPosition(null);
+      setGpsMessage('');
+      return;
+    }
+    if (!navigator.geolocation) {
+      setGpsMessage('A localização exige um navegador compatível e acesso por HTTPS ou localhost.');
+      return;
+    }
+    setGpsFloor(currentFloor);
+    setTracking(true);
+    setGpsPosition(null);
+    setGpsMessage('Buscando sua posição…');
+    watchId.current = navigator.geolocation.watchPosition(
+      ({ coords }) => showPosition(coords.latitude, coords.longitude, `Precisão estimada: ${Math.round(coords.accuracy)} m.`),
+      (error) => {
+        setGpsPosition(null);
+        if (error.code === 1) {
+          stopWatching();
+          setTracking(false);
+        }
+        setGpsMessage(error.code === 1 ? 'O navegador bloqueou a localização. Permita o acesso nas configurações do site ou escolha outro local de origem.' : 'Posição indisponível. O navegador continuará tentando.');
+      },
+      { enableHighAccuracy: true, timeout: 15_000, maximumAge: 0 },
+    );
+  }
+
+  function selectFloor(floor: FloorLevel) {
+    setCurrentFloor(floor);
+    setGpsFloor(floor);
+  }
 
   const handleRouteChange = useCallback((result: RouteResult | null) => {
     setRouteResult(result);
 
     // Se uma rota for encontrada, tente extrair o andar inicial para centralizar o mapa
     if (result) {
-      const originNode = NAV_NODES.find((n) => n.id === result.fromId);
+      const originNode = result.pathResult.path[0];
       if (originNode) setCurrentFloor(originNode.floor);
     }
   }, []);
 
   return (
-    <div className="min-h-screen p-4 md:p-8 max-w-300 mx-auto animate-in fade-in duration-500">
-      <div className="text-center py-10 pb-6">
-        <h1 className="text-3xl md:text-7xl font-bold tracking-tight bg-linear-to-br from-destaque via-indigo-500 to-purple-500 bg-clip-text text-transparent mb-2">
-          MERO
-        </h1>
-        <p className="text-[0.95rem] text-texto-secundario">
-          Mapa de Espaços, Recursos e Orientação.
+    <div className="mero-home mx-auto max-w-340 px-4 pb-14 pt-4 sm:px-6 sm:pt-6 lg:px-8 lg:pt-8">
+      <CampusHeader title="MERO" eyebrow="IFS · Campus Lagarto">
+        <p className="text-sm font-medium text-texto-secundario sm:text-base">
+          Mapa de Espaços, Recursos e Orientação
         </p>
-        <p className="text-[0.95rem] text-texto-secundario">
-          Um mapa do campus para facilitar sua navegação e localização de salas, blocos e outros pontos de interesse.
-        </p>
-      </div>
-
-      <div className="mx-auto mb-4 flex max-w-xs justify-center">
-        <FloorSwitcher currentFloor={currentFloor} onFloorChange={setCurrentFloor} />
-      </div>
+      </CampusHeader>
 
       {/* Banner de rota ativa */}
       {routeResult && (
         <div
-          className="mx-auto mb-3 max-w-2xl flex items-center gap-3 px-4 py-2.5 bg-destaque/10 border border-destaque/30 rounded-xl animate-in slide-in-from-top-2 fade-in duration-300"
+          className="mero-enter mb-4 flex items-center gap-3 rounded-lg border border-destaque/30 bg-destaque/10 px-4 py-2.5"
           role="status"
           aria-live="polite"
         >
@@ -76,7 +151,7 @@ function MapaGeralContent() {
             {routeResult.accessibleOnly ? ' · Rota acessível' : ''}
           </p>
           <button
-            onClick={() => { setRouteResult(null); }}
+            onClick={() => { setRouteResult(null); setRouteReset((value) => value + 1); }}
             className="text-[11px] text-texto-auxiliar hover:text-texto-principal transition-colors duration-150 shrink-0"
             aria-label="Limpar rota ativa"
           >
@@ -85,71 +160,118 @@ function MapaGeralContent() {
         </div>
       )}
 
-      <div className="mx-auto mb-10 w-full animate-in slide-in-from-bottom-4 duration-700">
-        <CampusMap floor={currentFloor} routeResult={routeResult} />
-      </div>
+      <div className="mero-workspace">
+        <section className="mero-map-frame mero-enter min-w-0" aria-labelledby="campus-map-title">
+          <div className="mero-map-toolbar">
+            <h2 id="campus-map-title" className="flex items-center gap-2 text-sm font-semibold">
+              <span className="mero-pixel" aria-hidden="true" />
+              Mapa do campus
+            </h2>
+            <FloorSwitcher currentFloor={currentFloor} onFloorChange={selectFloor} />
+          </div>
+          <div className="flex flex-wrap gap-2 border-t border-borda px-3 py-2">
+            <button
+              type="button"
+              className="mero-location-button"
+              onClick={toggleLocation}
+            >
+              <LocateFixed size={18} aria-hidden="true" />
+              {tracking ? 'Parar localização' : 'Minha Localização'}
+            </button>
+            {tracking && (
+              <p role="status" className="flex w-full items-start gap-1.5 text-xs text-texto-secundario">
+                <LocateFixed size={14} className="shrink-0 text-destaque" aria-hidden="true" />
+                <span>Usando o andar <strong className="text-texto-principal">{GPS_FLOOR_LABELS[gpsFloor]}</strong>. Se estiver em outro piso, selecione-o acima.</span>
+              </p>
+            )}
+            {gpsMessage && <p role="status" className="w-full text-xs text-texto-secundario">{gpsMessage}</p>}
+            {snapMessage && <p role="status" className="w-full text-sm font-semibold text-texto-principal">{snapMessage}</p>}
+          </div>
+          <CampusMap floor={currentFloor} routeResult={routeResult} gpsPosition={currentFloor === gpsFloor ? gpsPosition : null} />
+        </section>
 
-      {/* Pesquisa de espaços disponível diretamente na tela principal */}
-      <div className="mx-auto mb-5 max-w-3xl animate-in slide-in-from-bottom-2 duration-500">
-        <RouteDrawer
-          isOpen={true}
-          onClose={() => {}}
-          presentation="inline"
-          onRouteChange={handleRouteChange}
-          initialFromId={initialToId ? 'T_ENTRY' : undefined}
-          initialToId={initialToId}
-        />
-      </div>
+        <div className="mero-side-panel mero-enter flex min-w-0 flex-col gap-4">
+          <RouteDrawer
+            gpsPosition={gpsPosition}
+            gpsFloor={gpsFloor}
+            routeReset={routeReset}
+            wallMasks={wallMasks}
+            currentFloor={currentFloor}
+            onFloorChange={setCurrentFloor}
+            isOpen={true}
+            onClose={() => {}}
+            presentation="inline"
+            onRouteChange={handleRouteChange}
+            initialFromId={initialToId ? 'T_ENTRY' : undefined}
+            initialToId={initialToId}
+            suggestedToId={destino ? undefined : suggestedToId}
+          />
 
-      <div className="mx-auto mb-5 max-w-3xl">
-        <Link
-          href="/horarios"
-          className="group flex items-center gap-3.5 rounded-xl border border-borda bg-fundo-cartao p-4 transition-colors duration-200 hover:border-destaque focus:outline-none focus-visible:ring-2 focus-visible:ring-destaque"
-        >
-          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-destaque-fraco text-destaque">
-            <CalendarClock size={20} aria-hidden />
-          </span>
-          <span className="min-w-0 flex-1">
-            <span className="block text-[15px] font-semibold text-texto-principal">Horários das salas</span>
-            <span className="block text-xs text-texto-secundario">Salas livres agora, a semana de cada sala e a da sua turma</span>
-          </span>
-          <ArrowRight className="shrink-0 text-texto-auxiliar transition-transform duration-150 group-hover:translate-x-1" size={18} aria-hidden />
-        </Link>
-      </div>
+          <Link href="/minha-grade" className="mero-card mero-schedule-link group">
+            <span className="mero-icon-tile grid size-10 shrink-0 place-items-center"><GraduationCap size={19} aria-hidden="true" /></span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-sm font-semibold">
+                {upcomingSubject?.subject_name ?? 'Minha grade'}
+              </span>
+              {lesson ? (
+                <>
+                  <span className="mt-0.5 block text-xs text-texto-secundario">
+                    {lesson.status === 'now' ? 'Aula em andamento' : 'Próxima aula'} · {lesson.daysAhead === 0 ? 'hoje' : WEEKDAYS_LONG[lesson.session.weekday - 1]} · {lesson.session.startTime}–{lesson.session.endTime}
+                  </span>
+                  <span className="mt-0.5 block text-xs text-texto-secundario">
+                    {[upcomingSubject?.subject_details, lesson.ambiguousRoom ? 'Mais de uma sala neste horário' : lesson.session.room.name].filter(Boolean).join(' · ')}
+                  </span>
+                  {!suggestedToId && !lesson.ambiguousRoom && <span className="mt-0.5 block text-xs text-texto-secundario">Sala sem rota cadastrada</span>}
+                </>
+              ) : (
+                <span className="mt-0.5 block text-xs text-texto-secundario">
+                  {failed ? 'Grade pessoal indisponível no momento' : user ? 'Gerencie as matérias que você cursa' : 'Monte sua grade semanal'}
+                </span>
+              )}
+            </span>
+            <ArrowRight size={16} className="mero-card-arrow shrink-0 text-texto-secundario" aria-hidden="true" />
+          </Link>
 
-      <div className="pb-16">
-        <h2 className="text-sm font-semibold uppercase tracking-wide text-texto-secundario mb-4">
-          Acesso Rápido
-        </h2>
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
-          {blocos.map((bloco) => (
-            <div key={bloco.id} className="animate-in fade-in duration-500 fill-mode-both">
-              <Link
-                href={`/bloco/${bloco.id}`}
-                className="group flex items-start gap-3.5 p-4 bg-fundo-cartao hover:bg-fundo-cartao-hover border border-borda hover:border-borda-hover rounded-xl hover:-translate-y-0.5 transition-all duration-250 hover:shadow-md cursor-pointer relative overflow-hidden"
-                style={{ '--card-accent': bloco.color || 'var(--color-destaque)' } as React.CSSProperties}
-              >
-                <div
-                  className="w-1 self-stretch rounded-sm shrink-0 shadow-[0_0_10px_color-mix(in_srgb,var(--card-accent)_40%,transparent)]"
-                  style={{ backgroundColor: 'var(--card-accent)' }}
-                />
-                <div className="flex-1 min-w-0">
-                  <h3 className="text-[15px] font-semibold text-texto-principal mb-0.5">{bloco.name}</h3>
-                  <p className="text-[11px] text-texto-auxiliar leading-relaxed mb-1.5 line-clamp-2">
-                    {bloco.description.replace(/^Bloco[s]?\s\w+\s—\s/, '')}
-                  </p>
-                  <p className="text-[11px] text-texto-auxiliar">
-                    {bloco.floors.length} {bloco.floors.length === 1 ? 'andar' : 'andares'} · {bloco.floors.reduce((acc, f) => acc + f.rooms.length, 0)} salas
-                  </p>
-                </div>
-                <ArrowRight className="text-texto-auxiliar group-hover:text-(--card-accent) group-hover:translate-x-1 transition-all duration-150 mt-1 shrink-0" size={18} />
-              </Link>
-            </div>
-          ))}
+          <Link href="/horarios" className="mero-card mero-schedule-link group">
+            <span className="mero-icon-tile flex size-10 shrink-0 items-center justify-center">
+              <CalendarClock size={19} aria-hidden />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-sm font-semibold">Horários das salas</span>
+              <span className="mt-0.5 block text-xs text-texto-secundario">Consulte a grade e veja quais salas estão livres</span>
+            </span>
+            <ArrowRight className="mero-card-arrow shrink-0 text-texto-secundario" size={16} aria-hidden />
+          </Link>
         </div>
       </div>
 
-
+      <section className="mt-9" aria-labelledby="quick-access-title">
+        <h2 id="quick-access-title" className="mero-section-title">
+          Acesso Rápido
+        </h2>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 2xl:grid-cols-4">
+          {blocos.map((bloco, index) => (
+              <Link
+                key={bloco.id}
+                href={`/bloco/${bloco.id}`}
+                className="mero-card mero-block-card mero-enter group"
+                style={{ '--card-accent': bloco.color, '--enter-delay': `${120 + index * 35}ms` } as CSSProperties}
+              >
+                <span className="mero-block-code" aria-hidden="true">{bloco.id.toUpperCase()}</span>
+                <div className="flex-1 min-w-0">
+                  <h3 className="mb-0.5 text-sm font-semibold">{bloco.name}</h3>
+                  <p className="mb-2 line-clamp-2 text-xs leading-relaxed text-texto-secundario">
+                    {bloco.description.replace(/^Bloco[s]?\s\w+\s—\s/, '')}
+                  </p>
+                  <p className="text-[11px] text-texto-secundario">
+                    {bloco.floors.length} {bloco.floors.length === 1 ? 'andar' : 'andares'} · {bloco.floors.reduce((acc, f) => acc + f.rooms.length, 0)} salas
+                  </p>
+                </div>
+                <ArrowRight className="mero-card-arrow mt-0.5 shrink-0 text-texto-secundario" size={16} aria-hidden />
+              </Link>
+          ))}
+        </div>
+      </section>
     </div>
   );
 }
