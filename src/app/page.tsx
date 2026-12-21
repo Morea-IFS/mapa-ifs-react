@@ -5,11 +5,16 @@ import dynamic from 'next/dynamic';
 import { useSearchParams } from 'next/navigation';
 import { blocos } from '@/data/blocos';
 import Link from 'next/link';
-import { ArrowRight, CalendarClock, Navigation } from 'lucide-react';
+import { ArrowRight, CalendarClock, GraduationCap, Navigation } from 'lucide-react';
 import CampusHeader from '@/components/CampusHeader';
 import FloorSwitcher, { type FloorLevel } from '@/components/FloorSwitcher';
 import RouteDrawer, { type RouteResult } from '@/components/RouteDrawer';
 import { NAV_NODES, NODE_MAP } from '@/data/navigationGraph';
+import { getRoomPlace } from '@/data/horariosRooms';
+import { subjectOf } from '@/lib/minha-grade/grade';
+import { WEEKDAYS_LONG } from '@/lib/horarios/time';
+import { useMeroUser } from '@/lib/minha-grade/auth';
+import { useUpcoming } from '@/lib/minha-grade/useUpcoming';
 
 const CampusMap = dynamic(() => import('@/components/CampusMap'), {
   ssr: false,
@@ -29,6 +34,11 @@ function MapaGeralContent() {
   const destino = searchParams?.get('destino') ?? null;
   const initialToId = destino && destino !== 'T_ENTRY' && NODE_MAP.has(destino) ? destino : undefined;
 
+  const { user } = useMeroUser();
+  const { lesson, failed } = useUpcoming(user?.id);
+  const upcomingSubject = lesson ? subjectOf(lesson.session, '') : null;
+  const suggestedToId = lesson && !lesson.ambiguousRoom ? getRoomPlace(lesson.session.room.name)?.nodeId : undefined;
+
   const [currentFloor, setCurrentFloor] = useState<FloorLevel>('terreo');
   const [routeResult, setRouteResult] = useState<RouteResult | null>(null);
 
@@ -43,7 +53,7 @@ function MapaGeralContent() {
   }, []);
 
   return (
-    <div className="mero-home mx-auto max-w-340 px-4 pb-14 pt-17 sm:px-6 lg:px-8 lg:pt-8">
+    <div className="mero-home mx-auto max-w-340 px-4 pb-14 pt-4 sm:px-6 sm:pt-6 lg:px-8 lg:pt-8">
       <CampusHeader title="MERO" eyebrow="IFS · Campus Lagarto">
         <p className="text-sm font-medium text-texto-secundario sm:text-base">
           Mapa de Espaços, Recursos e Orientação
@@ -96,7 +106,33 @@ function MapaGeralContent() {
             onRouteChange={handleRouteChange}
             initialFromId={initialToId ? 'T_ENTRY' : undefined}
             initialToId={initialToId}
+            suggestedToId={destino ? undefined : suggestedToId}
           />
+
+          <Link href="/minha-grade" className="mero-card mero-schedule-link group">
+            <span className="mero-icon-tile grid size-10 shrink-0 place-items-center"><GraduationCap size={19} aria-hidden="true" /></span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-sm font-semibold">
+                {upcomingSubject?.subject_name ?? 'Minha grade'}
+              </span>
+              {lesson ? (
+                <>
+                  <span className="mt-0.5 block text-xs text-texto-secundario">
+                    {lesson.status === 'now' ? 'Aula em andamento' : 'Próxima aula'} · {lesson.daysAhead === 0 ? 'hoje' : WEEKDAYS_LONG[lesson.session.weekday - 1]} · {lesson.session.startTime}–{lesson.session.endTime}
+                  </span>
+                  <span className="mt-0.5 block text-xs text-texto-secundario">
+                    {[upcomingSubject?.subject_details, lesson.ambiguousRoom ? 'Mais de uma sala neste horário' : lesson.session.room.name].filter(Boolean).join(' · ')}
+                  </span>
+                  {!suggestedToId && !lesson.ambiguousRoom && <span className="mt-0.5 block text-xs text-texto-secundario">Sala sem rota cadastrada</span>}
+                </>
+              ) : (
+                <span className="mt-0.5 block text-xs text-texto-secundario">
+                  {failed ? 'Grade pessoal indisponível no momento' : user ? 'Gerencie as matérias que você cursa' : 'Monte sua grade semanal'}
+                </span>
+              )}
+            </span>
+            <ArrowRight size={16} className="mero-card-arrow shrink-0 text-texto-secundario" aria-hidden="true" />
+          </Link>
 
           <Link href="/horarios" className="mero-card mero-schedule-link group">
             <span className="mero-icon-tile flex size-10 shrink-0 items-center justify-center">

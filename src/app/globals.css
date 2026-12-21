@@ -364,6 +364,20 @@ body {
   background: var(--borda);
 }
 
+.mero-week { container: mero-week / inline-size; }
+
+.mero-week-day,
+.mero-week-day-title { display: none; }
+
+.mero-week-day[data-selected="true"] { display: block; }
+
+@container mero-week (min-width: 67.5rem) {
+  .mero-week-tabs { display: none; }
+  .mero-week-days { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .mero-week-day,
+  .mero-week-day-title { display: block; }
+}
+
 .mero-tab-list {
   padding: 4px;
   border: 1px solid var(--borda);
@@ -457,7 +471,9 @@ body {
 }
 
 @media (max-width: 639px) {
-  .mero-hero-art { opacity: .42; }
+  .mero-hero { min-height: 0; padding: 1.15rem; }
+  .mero-hero:not([data-variant="map"]) .mero-title { font-size: clamp(2.15rem, 8vw, 3rem); }
+  .mero-hero-art { width: 44%; opacity: .3; }
 }
 
 [data-tema="claro"] .mero-icon-tile { color: #075985; }

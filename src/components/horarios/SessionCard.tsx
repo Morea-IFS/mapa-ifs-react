@@ -6,6 +6,7 @@ import { isNow, periodsLabel, WEEKDAYS_LONG } from '@/lib/horarios/time';
 import { placeText, RouteLink } from './RoomName';
 
 export type CardSession = Session & { room?: Room };
+export type DescribeSession = (session: CardSession) => ReturnType<typeof cardText>;
 
 /**
  * Uma aula. `show` diz o que complementa o título:
@@ -13,9 +14,9 @@ export type CardSession = Session & { room?: Room };
  *  - "room": a sala, com o link para o mapa (visão de turma e busca).
  */
 export default function SessionCard({
-  session, show, showDay = false, now = null,
-}: { session: CardSession; show: 'classes' | 'room'; showDay?: boolean; now?: Date | null }) {
-  const { title, details } = cardText(session.lines, session.classCodes);
+  session, show, showDay = false, now = null, describe,
+}: { session: CardSession; show: 'classes' | 'room'; showDay?: boolean; now?: Date | null; describe?: DescribeSession }) {
+  const { title, details } = describe ? describe(session) : cardText(session.lines, session.classCodes);
   const live = now ? isNow(session, now) : false;
   const kind = KIND_LABEL[session.kind];
   const where = session.room ? placeText(session.room.name) : null;

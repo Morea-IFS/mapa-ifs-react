@@ -13,6 +13,7 @@ interface RouteDrawerProps {
   /** Origem e destino já escolhidos (ex.: link "Traçar rota" da página de horários). Com os dois, a rota é traçada ao abrir. */
   initialFromId?: string;
   initialToId?: string;
+  suggestedToId?: string;
 }
 
 export interface RouteResult {
@@ -256,7 +257,7 @@ function RouteSteps({ result }: { result: PathResult }) {
 }
 
 // Componente principal 
-export default function RouteDrawer({ isOpen, onClose, onRouteChange, presentation = 'drawer', initialFromId, initialToId }: RouteDrawerProps) {
+export default function RouteDrawer({ isOpen, onClose, onRouteChange, presentation = 'drawer', initialFromId, initialToId, suggestedToId }: RouteDrawerProps) {
   const [fromId, setFromId] = useState(initialFromId ?? '');
   const [toId,   setToId]   = useState(initialToId ?? '');
   const [accessible, setAccessible] = useState(false);
@@ -264,7 +265,10 @@ export default function RouteDrawer({ isOpen, onClose, onRouteChange, presentati
   const [error, setError]   = useState('');
   const [loading, setLoading] = useState(false);
 
-  const handleSearch = useCallback(() => {
+  const routeStarted = useRef(false);
+
+  const calculateRoute = useCallback((fromId: string, toId: string) => {
+    routeStarted.current = true;
     if (!fromId || !toId) {
       setError('Selecione a origem e o destino.');
       return;
@@ -320,18 +324,26 @@ export default function RouteDrawer({ isOpen, onClose, onRouteChange, presentati
         onRouteChange({ pathResult: path, fromId, toId: finalToId, accessibleOnly: accessible });
       }
     }, 50);
-  }, [fromId, toId, accessible, onRouteChange]);
+  }, [accessible, onRouteChange]);
 
-  // Veio com origem e destino (link de outra página): traça a rota uma única vez, logo depois de montar.
-  const autoRan = useRef(false);
+  const handleSearch = () => calculateRoute(fromId, toId);
+
+  // Links com destino explícito têm prioridade. Uma sugestão tardia não sobrescreve a busca do usuário.
   useEffect(() => {
-    if (autoRan.current || !initialFromId || !initialToId) return;
-    autoRan.current = true;
-    const t = setTimeout(handleSearch, 0);
-    return () => clearTimeout(t);
-  }, [initialFromId, initialToId, handleSearch]);
+    const origin = initialToId ? initialFromId : 'T_ENTRY';
+    const destination = initialToId ?? suggestedToId;
+    if (!origin || !destination || routeStarted.current) return;
+    const timer = setTimeout(() => {
+      if (routeStarted.current) return;
+      setFromId(origin);
+      setToId(destination);
+      calculateRoute(origin, destination);
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [initialFromId, initialToId, suggestedToId, calculateRoute]);
 
   const handleClear = () => {
+    routeStarted.current = true;
     setFromId('');
     setToId('');
     setResult(null);
@@ -390,7 +402,7 @@ export default function RouteDrawer({ isOpen, onClose, onRouteChange, presentati
               </label>
               <RoomCombobox
                 value={fromId}
-                onChange={(id) => { setFromId(id); setResult(null); setError(''); }}
+                onChange={(id) => { routeStarted.current = true; setFromId(id); setResult(null); setError(''); }}
                 placeholder="Selecione a sala de origem"
                 excludeId={toId}
                 icon={MapPin}
@@ -412,7 +424,7 @@ export default function RouteDrawer({ isOpen, onClose, onRouteChange, presentati
               </label>
               <RoomCombobox
                 value={toId}
-                onChange={(id) => { setToId(id); setResult(null); setError(''); }}
+                onChange={(id) => { routeStarted.current = true; setToId(id); setResult(null); setError(''); }}
                 placeholder="Selecione a sala de destino"
                 excludeId={fromId}
                 icon={Navigation}

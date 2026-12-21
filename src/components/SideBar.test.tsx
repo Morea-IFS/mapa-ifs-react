@@ -22,7 +22,7 @@ describe('Componente SideBar', () => {
   test('Deve renderizar os links de navegação e os blocos cadastrados', () => {
     render(<SideBar />);
 
-    expect(screen.getByText('MERO')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'MERO' })).toBeInTheDocument();
     expect(screen.getByText('Mapa Geral')).toBeInTheDocument();
     expect(screen.getByText('Blocos')).toBeInTheDocument();
 
@@ -61,7 +61,7 @@ describe('Componente SideBar', () => {
     const toggleButton = screen.getByRole('button', { name: /abrir menu principal/i });
     fireEvent.click(toggleButton);
 
-    const overlay = document.querySelector('.fixed.inset-0.bg-black\\/50')!;
+    const overlay = screen.getByTestId('mobile-sidebar-backdrop');
     expect(overlay).toBeInTheDocument();
 
     fireEvent.click(overlay);

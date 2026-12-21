@@ -118,6 +118,28 @@ mapa-ifs-react/
 
 ---
 
+## Login opcional e Minha grade
+
+1. Crie um projeto Supabase dedicado às contas do MERO e aplique nele os arquivos SQL de `supabase/migrations/` em ordem.
+2. No `.env.local` e no deploy do frontend, configure `NEXT_PUBLIC_MERO_AUTH_URL` e `NEXT_PUBLIC_MERO_AUTH_PUBLISHABLE_KEY` com a URL e a chave **publishable** do novo projeto.
+3. Em **Authentication → URL Configuration**, cadastre a URL do MERO em **Site URL** e os endereços completos de `/minha-grade` para desenvolvimento e produção em **Redirect URLs**.
+4. Ative o provedor **Email** em **Authentication**. O MERO usa e-mail e senha para entrar. Mantenha a confirmação do endereço habilitada no Supabase hospedado e configure [SMTP próprio](https://supabase.com/docs/guides/auth/auth-smtp) para confirmação de cadastro e recuperação de senha dos usuários.
+5. Com o Supabase CLI local, `auth.email.enable_confirmations` pode ficar desativado (padrão local) para entrar logo após criar a conta. O e-mail de recuperação fica disponível na caixa local do Supabase.
+
+O mapa, a consulta de horários e o planejador semanal são públicos. Antes de entrar, o rascunho fica no navegador. Ao entrar, o MERO reúne o rascunho do semestre com as matérias da conta e guarda as escolhas por turma, grupo, professor e semestre. O mapa usa a grade da conta e os horários da API para abrir a rota a partir da entrada do campus.
+
+A grade pessoal usa a versão ativa publicada pela API de horários. Uma nova publicação inicia a grade vazia, inclusive quando o semestre continua o mesmo. O botão **Limpar grade** remove as matérias da publicação atual após confirmação.
+
+---
+
+## Verificação diária dos bancos
+
+A Vercel chama `/api/cron/supabase` uma vez por dia, às 12h UTC (9h em Sergipe). A função consulta apenas a hora do banco nos projetos MERO Grade e MERO original. A suspensão por baixa atividade continua possível no plano gratuito.
+
+Configure `CRON_SECRET`, `MERO_ORIGINAL_SUPABASE_URL` e `MERO_ORIGINAL_SUPABASE_PUBLISHABLE_KEY` no ambiente de produção da Vercel. O projeto da grade usa as variáveis de autenticação já configuradas. Aplique também o SQL de `20261221150000_mero_database_health.sql` no Supabase original. As outras migrações do diretório pertencem ao projeto MERO Grade.
+
+---
+
 ## Adicionando ou Ajustando Rotas (`/calibrar`)
 
 Para adicionar novos pontos ou ajustar conexões no mapa:

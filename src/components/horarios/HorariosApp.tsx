@@ -78,7 +78,7 @@ export default function HorariosApp() {
     );
 
   return (
-    <div className="mx-auto min-h-screen max-w-340 px-4 pb-14 pt-17 sm:px-6 lg:px-8 lg:pt-8">
+    <div className="mx-auto min-h-screen max-w-340 px-4 pb-14 pt-4 sm:px-6 sm:pt-6 lg:px-8 lg:pt-8">
       <CampusHeader
         title="Horários"
         eyebrow={periods.data ? `Semestre ${periods.data.semester}` : 'IFS · Campus Lagarto'}

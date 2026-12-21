@@ -17,7 +17,7 @@ jest.mock('@/data/navigationGraph', () => ({
     ],
   ]),
   findPath: jest.fn((fromId: string, toId: string) => {
-    if (fromId === 'SALA_1' && (toId === 'SALA_2' || toId === 'BANHEIRO_1')) {
+    if ((fromId === 'SALA_1' && (toId === 'SALA_2' || toId === 'BANHEIRO_1')) || (fromId === 'T_ENTRY' && toId === 'SALA_2')) {
       return {
         path: [
           { id: 'SALA_1', label: 'Sala 01', floor: 'terreo', type: 'sala' },
@@ -75,6 +75,25 @@ describe('RouteDrawer Component', () => {
     });
 
     expect(screen.getByRole('button', { name: /Sala de Aula 2/i })).toBeInTheDocument();
+  });
+
+  it('traça a rota da aula quando a sugestão chega após a montagem', () => {
+    const props = { isOpen: true, onClose: mockOnClose, onRouteChange: mockOnRouteChange };
+    const { rerender } = render(<RouteDrawer {...props} />);
+    rerender(<RouteDrawer {...props} suggestedToId="SALA_2" />);
+    act(() => { jest.runAllTimers(); });
+    expect(mockOnRouteChange).toHaveBeenCalledWith(expect.objectContaining({ fromId: 'T_ENTRY', toId: 'SALA_2' }));
+  });
+
+  it('preserva a origem escolhida manualmente se a sugestão chega depois', () => {
+    const props = { isOpen: true, onClose: mockOnClose, onRouteChange: mockOnRouteChange };
+    const { rerender } = render(<RouteDrawer {...props} />);
+    fireEvent.click(screen.getByText('Selecione a sala de origem'));
+    fireEvent.click(screen.getByText('Sala 01'));
+    rerender(<RouteDrawer {...props} suggestedToId="SALA_2" />);
+    act(() => { jest.runAllTimers(); });
+    expect(screen.getByText('Sala 01')).toBeInTheDocument();
+    expect(mockOnRouteChange).not.toHaveBeenCalled();
   });
 
   it('deve fechar o drawer ao clicar no botão fechar', () => {
