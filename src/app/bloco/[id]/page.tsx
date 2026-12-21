@@ -30,7 +30,7 @@ export default function BlocoPage() {
 
   return (
     <div
-      className="mx-auto min-h-screen max-w-340 px-4 pb-14 pt-17 sm:px-6 lg:px-8 lg:pt-8"
+      className="mx-auto min-h-screen max-w-340 px-4 pb-14 pt-4 sm:px-6 sm:pt-6 lg:px-8 lg:pt-8"
       style={{ '--card-accent': bloco.color } as CSSProperties}
     >
       <CampusHeader

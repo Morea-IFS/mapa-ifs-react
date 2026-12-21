@@ -7,16 +7,17 @@ import CampusHeader from '@/components/CampusHeader';
 import type { DescribeSession } from '@/components/horarios/SessionCard';
 import { ErrorBlock, LoadingBlock, inputClass } from '@/components/horarios/ui';
 import WeekView from '@/components/horarios/WeekView';
-import { getPeriods, listClasses, type SessionWithRoom } from '@/lib/horarios/api';
-import { WEEKDAYS_LONG } from '@/lib/horarios/time';
+import { listClasses, type PublishedSchedule, type SessionWithRoom } from '@/lib/horarios/api';
+import { nextSession, WEEKDAYS_LONG } from '@/lib/horarios/time';
 import { useApi } from '@/lib/horarios/useApi';
 import { authConfigured, getMeroAuth, localAuthInbox, useMeroUser } from '@/lib/minha-grade/auth';
 import {
   campusWallTime, findScheduleConflicts, listSubjects, loadClassSessions, loadWeeklySessions,
   meetingsOverlap, resolveSubject, scheduleSessionKey, selectedSessions, subjectId, subjectOf, type Subject,
 } from '@/lib/minha-grade/grade';
-import { readDraft, updateDraft } from '@/lib/minha-grade/draft';
-import { loadAccountGrade, updateSubject } from '@/lib/minha-grade/store';
+import { clearDraft, readDraft, updateDraft } from '@/lib/minha-grade/draft';
+import { clearAccountGrade, loadAccountGrade, updateSubject } from '@/lib/minha-grade/store';
+import { usePublishedSchedule } from '@/lib/minha-grade/usePublishedSchedule';
 
 const buttonClass =
   'inline-flex min-h-10 items-center gap-2 rounded-md border border-borda bg-fundo-principal px-3 text-sm font-semibold transition-colors hover:border-destaque hover:bg-destaque-fraco focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-destaque disabled:opacity-50';
@@ -192,7 +193,7 @@ function PersonalWeek({ week, sessions, hasSubjects }: {
   return (
     <section aria-labelledby="mero-personal-week" className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 id="mero-personal-week" className="mero-section-title mb-0">Grade semanal</h2>
+        <h2 id="mero-personal-week" className="mero-section-title mb-0 scroll-mt-20">Grade semanal</h2>
         <a href="#mero-select-subjects" className={buttonClass}>Editar matérias</a>
       </div>
       <div aria-live="polite" className="empty:sr-only">
@@ -221,21 +222,25 @@ function PersonalWeek({ week, sessions, hasSubjects }: {
       ) : sessions.length === 0 ? (
         <p className="mero-surface p-4 text-sm text-texto-secundario">Nenhum horário encontrado. Confira a turma, o grupo ou o professor nas suas matérias salvas.</p>
       ) : (
-        <WeekView sessions={sessions} show="room" now={now} emptyDay="Sem aula neste dia." describe={describePersonalSession} />
+        <WeekView sessions={sessions} show="room" now={now} emptyDay="Sem aula neste dia."
+          describe={describePersonalSession} initialDay={nextSession(sessions, now)?.session.weekday} />
       )}
     </section>
   );
 }
 
-function GradeEditor({ userId, semester }: { userId?: string; semester: string }) {
-  const classes = useApi('classes', listClasses);
-  const saved = useApi(`grade|${userId ?? 'rascunho'}|${semester}`, async () =>
-    userId ? loadAccountGrade(userId, semester) : readDraft(semester));
+function GradeEditor({ userId, schedule }: { userId?: string; schedule: PublishedSchedule }) {
+  const { semester, revision } = schedule;
+  const classes = useApi(`classes|${revision}`, () => listClasses(revision));
+  const saved = useApi(`grade|${userId ?? 'rascunho'}|${revision}`, async () =>
+    userId ? loadAccountGrade(userId, schedule) : readDraft(schedule));
   const [classCode, setClassCode] = useState('');
   const [saving, setSaving] = useState(false);
   const [overrides, setOverrides] = useState<Record<string, boolean>>({});
+  const [confirmClear, setConfirmClear] = useState(false);
+  const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
-  const catalog = useApi(classCode ? `catalogo|${semester}|${classCode}` : null, () => loadClassSessions(classCode, semester));
+  const catalog = useApi(classCode ? `catalogo|${revision}|${classCode}` : null, () => loadClassSessions(classCode, schedule));
 
   const isSelected = (subject: Subject) =>
     overrides[subjectId(subject)] ?? Boolean(saved.data?.some((entry) => subjectId(entry) === subjectId(subject)));
@@ -243,13 +248,32 @@ function GradeEditor({ userId, semester }: { userId?: string; semester: string }
   async function toggle(subject: Subject, checked: boolean) {
     setSaving(true);
     setError('');
+    setNotice('');
     try {
-      if (userId) await updateSubject(userId, semester, subject, checked);
-      else updateDraft(semester, subject, checked);
+      if (userId) await updateSubject(userId, schedule, subject, checked);
+      else updateDraft(schedule, subject, checked);
       setOverrides((previous) => ({ ...previous, [subjectId(subject)]: checked }));
       saved.reload();
     } catch {
       setError('Não foi possível salvar a matéria. Tente novamente.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function clearGrade() {
+    setSaving(true);
+    setError('');
+    setNotice('');
+    try {
+      if (userId) await clearAccountGrade(userId, schedule);
+      else clearDraft(schedule);
+      setOverrides(Object.fromEntries((saved.data ?? []).map((subject) => [subjectId(subject), false])));
+      setConfirmClear(false);
+      setNotice('Grade limpa.');
+      saved.reload();
+    } catch {
+      setError('Não foi possível limpar a grade. Tente novamente.');
     } finally {
       setSaving(false);
     }
@@ -260,8 +284,8 @@ function GradeEditor({ userId, semester }: { userId?: string; semester: string }
     : null;
   const selected = (saved.data ?? []).filter(isSelected);
   const classCodes = [...new Set(selected.map((subject) => subject.class_code))].sort();
-  const week = useApi(classCodes.length ? `semana|${semester}|${JSON.stringify(classCodes)}` : null,
-    () => loadWeeklySessions(classCodes, semester));
+  const week = useApi(classCodes.length ? `semana|${revision}|${JSON.stringify(classCodes)}` : null,
+    () => loadWeeklySessions(classCodes, schedule));
   const sessions = !week.loading && week.data ? selectedSessions(week.data, selected) : [];
   const selectedByOffering = new Map<string, Subject>();
   const needsOffering = new Set<string>();
@@ -278,7 +302,10 @@ function GradeEditor({ userId, semester }: { userId?: string; semester: string }
       {saved.data && <PersonalWeek week={week} sessions={sessions} hasSubjects={selected.length > 0} />}
       <div className="mero-workspace">
         <section className="mero-surface min-w-0 space-y-3 p-5" aria-labelledby="mero-select-subjects">
-          <h2 id="mero-select-subjects" className="mero-section-title scroll-mt-20">Escolher matérias</h2>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 id="mero-select-subjects" className="mero-section-title mb-0 scroll-mt-20">Escolher matérias</h2>
+            {selected.length > 0 && <a href="#mero-personal-week" className={buttonClass}>Ver semana</a>}
+          </div>
           <label htmlFor="mero-grade-class" className="block text-sm font-semibold">Turma</label>
           <select id="mero-grade-class" className={inputClass} value={classCode} onChange={(event) => setClassCode(event.target.value)} disabled={!classes.data || saving}>
             <option value="">Escolha uma turma</option>
@@ -330,6 +357,19 @@ function GradeEditor({ userId, semester }: { userId?: string; semester: string }
         <section aria-labelledby="mero-saved-subjects" className="mero-surface min-w-0 p-5">
           <h2 id="mero-saved-subjects" className="mero-section-title">{userId ? 'Matérias salvas' : 'Matérias selecionadas'}</h2>
           <p className="mero-campus-label mb-2">Semestre {semester}</p>
+          {selected.length > 0 && !confirmClear && (
+            <button type="button" className={buttonClass} disabled={saving || Boolean(saved.error)} onClick={() => setConfirmClear(true)}>Limpar grade</button>
+          )}
+          {confirmClear && (
+            <div className="space-y-2 pb-3">
+              <p className="text-sm">Remover todas as matérias da grade atual?</p>
+              <div className="flex flex-wrap gap-2">
+                <button type="button" className={buttonClass} disabled={saving} onClick={() => setConfirmClear(false)}>Cancelar</button>
+                <button type="button" className={primaryButton} disabled={saving} onClick={() => void clearGrade()}>Confirmar limpeza</button>
+              </div>
+            </div>
+          )}
+          {notice && <p role="status" className="text-sm text-texto-secundario">{notice}</p>}
           {selected.length > 0 ? (
             <ul className="divide-y divide-borda">
               {selected.map((subject) => (
@@ -346,13 +386,14 @@ function GradeEditor({ userId, semester }: { userId?: string; semester: string }
           ) : saved.data && <p className="text-sm text-texto-secundario">Selecione as matérias que você pretende cursar neste semestre.</p>}
         </section>
       </div>
+      <p className="text-sm text-texto-secundario">Uma nova publicação dos horários inicia uma grade vazia.</p>
     </div>
   );
 }
 
 export default function MinhaGrade() {
   const { user, ready, failed, recovering, finishRecovery } = useMeroUser();
-  const periods = useApi(recovering ? null : 'periods', getPeriods);
+  const published = usePublishedSchedule(!recovering);
   const [showSignIn, setShowSignIn] = useState(false);
   const [signOutError, setSignOutError] = useState(false);
 
@@ -369,7 +410,7 @@ export default function MinhaGrade() {
   }
 
   return (
-    <div className="mx-auto min-h-screen max-w-340 px-4 pb-14 pt-17 sm:px-6 lg:px-8 lg:pt-8">
+    <div className="mx-auto min-h-screen max-w-340 px-4 pb-14 pt-4 sm:px-6 sm:pt-6 lg:px-8 lg:pt-8">
       <CampusHeader
         title="Minha grade"
         variant="schedule"
@@ -413,12 +454,12 @@ export default function MinhaGrade() {
         <p role="status">Carregando grade…</p>
       ) : recovering ? (
         <ResetPassword onComplete={finishRecovery} />
-      ) : periods.error ? (
-        <p role="alert">Não foi possível consultar o semestre. <button type="button" className="underline" onClick={periods.reload}>Tentar novamente</button></p>
-      ) : periods.data ? (
-        <GradeEditor key={`${user?.id ?? 'rascunho'}|${periods.data.semester}`} userId={user?.id} semester={periods.data.semester} />
+      ) : published.error ? (
+        <p role="alert">Não foi possível consultar os horários publicados. <button type="button" className="underline" onClick={published.reload}>Tentar novamente</button></p>
+      ) : published.data ? (
+        <GradeEditor key={`${user?.id ?? 'rascunho'}|${published.data.revision}`} userId={user?.id} schedule={published.data} />
       ) : (
-        <p role="status">Carregando semestre…</p>
+        <p role="status">Consultando os horários publicados…</p>
       )}
     </div>
   );

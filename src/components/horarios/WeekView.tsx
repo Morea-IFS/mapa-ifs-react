@@ -1,23 +1,23 @@
 'use client';
 
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { defaultWeekday, WEEKDAYS_LONG, WEEKDAYS_SHORT, toMinutes, weekdayOf } from '@/lib/horarios/time';
 import SessionCard, { type CardSession, type DescribeSession } from './SessionCard';
 
 /**
- * A semana de aulas. No celular mostra um dia por vez (abas Seg a Sex, já no dia de hoje);
- * em telas largas mostra os cinco dias lado a lado.
+ * A semana de aulas em abas ou em cinco colunas, conforme a largura disponível.
  */
 export default function WeekView({
-  sessions, show, now, emptyDay, describe,
-}: { sessions: CardSession[]; show: 'classes' | 'room'; now: Date; emptyDay: string; describe?: DescribeSession }) {
-  const [day, setDay] = useState(() => defaultWeekday(now));
+  sessions, show, now, emptyDay, describe, initialDay,
+}: { sessions: CardSession[]; show: 'classes' | 'room'; now: Date; emptyDay: string; describe?: DescribeSession; initialDay?: number }) {
+  const id = useId();
+  const [day, setDay] = useState(() => initialDay ?? defaultWeekday(now));
   const today = weekdayOf(now);
   const byDay = (d: number) => sessions.filter((s) => s.weekday === d).sort((a, b) => toMinutes(a.startTime) - toMinutes(b.startTime));
 
   return (
-    <div>
-      <div role="tablist" aria-label="Dia da semana" className="mero-tab-list mb-3 grid grid-cols-5 gap-1 xl:hidden">
+    <div className="mero-week">
+      <div role="tablist" aria-label="Dia da semana" className="mero-week-tabs mero-tab-list mb-3 grid grid-cols-5 gap-1">
         {WEEKDAYS_SHORT.map((label, i) => {
           const d = i + 1;
           const n = byDay(d).length;
@@ -25,9 +25,9 @@ export default function WeekView({
             <button
               key={label}
               role="tab"
-              id={`tab-dia-${d}`}
+              id={`${id}-tab-${d}`}
               aria-selected={day === d}
-              aria-controls={`painel-dia-${d}`}
+              aria-controls={`${id}-panel-${d}`}
               type="button"
               onClick={() => setDay(d)}
               className="mero-tab-button flex min-h-14 flex-col items-center justify-center text-sm font-semibold"
@@ -39,7 +39,7 @@ export default function WeekView({
         })}
       </div>
 
-      <div className="grid gap-3 xl:grid-cols-5">
+      <div className="mero-week-days grid gap-3">
         {WEEKDAYS_LONG.map((name, i) => {
           const d = i + 1;
           const list = byDay(d);
@@ -47,11 +47,12 @@ export default function WeekView({
             <section
               key={name}
               role="tabpanel"
-              id={`painel-dia-${d}`}
-              aria-labelledby={`tab-dia-${d}`}
-              className={`${day === d ? 'mero-enter block' : 'hidden'} min-w-0 xl:block`}
+              id={`${id}-panel-${d}`}
+              aria-labelledby={`${id}-tab-${d}`}
+              data-selected={day === d}
+              className="mero-week-day min-w-0"
             >
-              <h3 className="mb-2 hidden xl:block">
+              <h3 className="mero-week-day-title mb-2">
                 <span className="mero-room-code px-2 py-1.5" aria-current={today === d ? 'date' : undefined}>
                   {name}{today === d ? ' (hoje)' : ''}
                 </span>

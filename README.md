@@ -128,6 +128,8 @@ mapa-ifs-react/
 
 O mapa, a consulta de horários e o planejador semanal são públicos. Antes de entrar, o rascunho fica no navegador. Ao entrar, o MERO reúne o rascunho do semestre com as matérias da conta e guarda as escolhas por turma, grupo, professor e semestre. O mapa usa a grade da conta e os horários da API para abrir a rota a partir da entrada do campus.
 
+A grade pessoal usa a versão ativa publicada pela API de horários. Uma nova publicação inicia a grade vazia, inclusive quando o semestre continua o mesmo. O botão **Limpar grade** remove as matérias da publicação atual após confirmação.
+
 ---
 
 ## Verificação diária dos bancos

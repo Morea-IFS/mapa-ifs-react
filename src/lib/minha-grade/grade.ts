@@ -1,4 +1,4 @@
-import { searchSessions, type Session, type SessionWithRoom } from '@/lib/horarios/api';
+import { searchSessions, type PublishedSchedule, type Session, type SessionWithRoom } from '@/lib/horarios/api';
 import { cardText } from '@/lib/horarios/text';
 import { nextSession } from '@/lib/horarios/time';
 import { normalizeSearchText } from '@/lib/roomSearch';
@@ -47,11 +47,11 @@ export function subjectId(subject: Subject): string {
   return JSON.stringify([subject.class_code, subject.subject_key, subject.offering_key]);
 }
 
-export async function loadClassSessions(classCode: string, semester: string): Promise<SessionWithRoom[]> {
+export async function loadClassSessions(classCode: string, schedule: PublishedSchedule): Promise<SessionWithRoom[]> {
   const rows: SessionWithRoom[] = [];
   for (let page = 1; ; page += 1) {
-    const result = await searchSessions({ classCode, page, pageSize: 100 });
-    if (result.semester !== semester) throw new Error('Grade atualizada. Recarregue a página.');
+    const result = await searchSessions({ classCode, page, pageSize: 100 }, schedule.revision);
+    if (result.semester !== schedule.semester) throw new Error('Grade atualizada. Recarregue a página.');
     rows.push(...result.data.filter((session) => session.kind === 'CLASS'));
     if (page >= result.meta.totalPages) return rows;
   }
@@ -62,10 +62,10 @@ export function scheduleSessionKey(session: SessionWithRoom): string {
   return JSON.stringify([room.id, weekday, startTime, endTime, [...classCodes].sort(), lines]);
 }
 
-export async function loadWeeklySessions(classCodes: string[], semester: string): Promise<SessionWithRoom[]> {
+export async function loadWeeklySessions(classCodes: string[], schedule: PublishedSchedule): Promise<SessionWithRoom[]> {
   const sessions = new Map<string, SessionWithRoom>();
   for (const code of classCodes) {
-    for (const session of await loadClassSessions(code, semester)) {
+    for (const session of await loadClassSessions(code, schedule)) {
       sessions.set(scheduleSessionKey(session), session);
     }
   }

@@ -53,7 +53,7 @@ function MapaGeralContent() {
   }, []);
 
   return (
-    <div className="mero-home mx-auto max-w-340 px-4 pb-14 pt-17 sm:px-6 lg:px-8 lg:pt-8">
+    <div className="mero-home mx-auto max-w-340 px-4 pb-14 pt-4 sm:px-6 sm:pt-6 lg:px-8 lg:pt-8">
       <CampusHeader title="MERO" eyebrow="IFS · Campus Lagarto">
         <p className="text-sm font-medium text-texto-secundario sm:text-base">
           Mapa de Espaços, Recursos e Orientação
