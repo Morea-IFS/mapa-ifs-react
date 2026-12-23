@@ -1,5 +1,8 @@
-import { render, screen, fireEvent } from '@testing-library/react';
+import { act, render, screen, fireEvent, within } from '@testing-library/react';
 import MapaGeralPage from './page';
+import { gpsToImagePercent, type ImagePoint } from '@/utils/gpsToImagePercent';
+
+jest.mock('@/utils/useWallMasks', () => ({ useWallMasks: () => ({}) }));
 
 // Mock do `next/dynamic` para resolver o aviso de act() do LoadableComponent
 jest.mock('next/dynamic', () => ({
@@ -23,7 +26,8 @@ jest.mock('next/dynamic', () => ({
 // 1. Mock do CampusMap para evitar problemas de SSR e dynamic import
 jest.mock('@/components/CampusMap', () => ({
   __esModule: true,
-  default: () => <div data-testid="campus-map" />,
+  default: ({ gpsPosition }: { gpsPosition: ImagePoint | null }) =>
+    <div data-testid="campus-map" data-gps-position={JSON.stringify(gpsPosition)} />,
 }));
 
 // 2. Mock dos dados para garantir estabilidade
@@ -42,10 +46,10 @@ jest.mock('@/data/blocos', () => ({
 // 3. Mock do RouteDrawer para controlar a interação facilmente
 jest.mock('@/components/RouteDrawer', () => ({
   __esModule: true,
-  default: ({ isOpen, onRouteChange, presentation }: any) => {
+  default: ({ isOpen, onRouteChange, presentation, gpsPosition, gpsFloor }: any) => {
     if (!isOpen && presentation !== 'inline') return null;
     return (
-      <div data-testid="route-drawer-mock">
+      <div data-testid="route-drawer-mock" data-gps-floor={gpsFloor} data-gps-position={JSON.stringify(gpsPosition)}>
         <button
           onClick={() =>
             onRouteChange({
@@ -73,6 +77,53 @@ describe('MapaGeralPage', () => {
   test('deve exibir a busca de rota diretamente na tela principal', () => {
     render(<MapaGeralPage />);
     expect(screen.getByTestId('route-drawer-mock')).toBeInTheDocument();
+  });
+
+  test('mantém a origem do GPS ao trocar a planta e muda a origem só pelo diálogo', async () => {
+    const initialGeolocation = Object.getOwnPropertyDescriptor(navigator, 'geolocation');
+    const coords = { latitude: -10.93932, longitude: -37.6571, accuracy: 8 };
+    let report: ((position: { coords: typeof coords }) => void) | undefined;
+    const watchPosition = jest.fn((success: typeof report) => { report = success; return 1; });
+    Object.defineProperty(navigator, 'geolocation', {
+      configurable: true,
+      value: { watchPosition, clearWatch: jest.fn() },
+    });
+    const { container, unmount } = render(<MapaGeralPage />);
+    const dialog = container.querySelector('dialog')!;
+    dialog.showModal = () => { dialog.setAttribute('open', ''); };
+    dialog.close = () => { dialog.removeAttribute('open'); };
+    try {
+      const map = await screen.findByTestId('campus-map');
+      const routeDrawer = screen.getByTestId('route-drawer-mock');
+      fireEvent.click(screen.getByRole('button', { name: 'Minha Localização' }));
+      const picker = within(screen.getByRole('dialog', { name: 'Em qual andar você está agora?' }));
+      expect(watchPosition).not.toHaveBeenCalled();
+      fireEvent.click(picker.getByRole('button', { name: 'Superior' }));
+      act(() => report?.({ coords }));
+      const upstairs = JSON.stringify(gpsToImagePercent(coords.latitude, coords.longitude, 'superior'));
+      expect(routeDrawer).toHaveAttribute('data-gps-floor', 'superior');
+      expect(routeDrawer).toHaveAttribute('data-gps-position', upstairs);
+      expect(map).toHaveAttribute('data-gps-position', upstairs);
+      expect(screen.getByRole('button', { name: 'Ver mapa do Superior' })).toHaveAttribute('aria-pressed', 'true');
+
+      fireEvent.click(screen.getByRole('button', { name: 'Ver mapa do Térreo' }));
+      expect(map).toHaveAttribute('data-gps-position', 'null');
+      expect(routeDrawer).toHaveAttribute('data-gps-floor', 'superior');
+      expect(routeDrawer).toHaveAttribute('data-gps-position', upstairs);
+      expect(screen.getByText(/Sua localização está travada/)).toHaveTextContent('Superior');
+
+      fireEvent.click(screen.getByRole('button', { name: 'Alterar andar' }));
+      fireEvent.click(picker.getByRole('button', { name: 'Subsolo' }));
+      const basement = JSON.stringify(gpsToImagePercent(coords.latitude, coords.longitude, 'subsolo'));
+      expect(routeDrawer).toHaveAttribute('data-gps-floor', 'subsolo');
+      expect(map).toHaveAttribute('data-gps-position', basement);
+      expect(screen.getByText(/Sua localização está travada/)).toHaveTextContent('Subsolo');
+      expect(watchPosition).toHaveBeenCalledTimes(1);
+    } finally {
+      unmount();
+      if (initialGeolocation) Object.defineProperty(navigator, 'geolocation', initialGeolocation);
+      else Reflect.deleteProperty(navigator, 'geolocation');
+    }
   });
 
   test('deve exibir o banner de "Rota ativa" após selecionar uma rota', () => {

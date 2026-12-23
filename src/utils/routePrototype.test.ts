@@ -1,6 +1,6 @@
 import { CAMPUS_GRAPH, findPath, type NavGraph, type NavNode } from '@/data/navigationGraph';
 import { buildWallMask, crossesWall, type WallMask } from './wallMask';
-import { CAMPUS_CONTROL_POINTS, gpsToImagePercent } from './gpsToImagePercent';
+import { CALIBRATION_BY_FLOOR, gpsToImagePercent, type ControlPoint } from './gpsToImagePercent';
 import { addGpsOrigin, corridorEdge, findGpsSnap, GPS_ORIGIN, MAX_GPS_SNAP_DISTANCE } from './routePrototype';
 
 const start: NavNode = { id: 'a', floor: 'terreo', x: 10, y: 20, type: 'corredor' };
@@ -13,16 +13,41 @@ const graph: NavGraph = {
   edges: [{ from: 'a', to: 'b', weight: 28 }, { from: 'b', to: 'c' }, { from: 'd', to: 'e' }],
 };
 
-test('transforma os três pontos e interpola coordenadas no centro', () => {
-  for (const point of CAMPUS_CONTROL_POINTS) {
-    const result = gpsToImagePercent(point);
-    expect(result?.x).toBeCloseTo(point.x);
-    expect(result?.y).toBeCloseTo(point.y);
+test.each(['terreo', 'superior', 'subsolo'] as const)('calibra os três controles e interpola o centro do piso %s', (floor) => {
+  const controls = CALIBRATION_BY_FLOOR[floor];
+  for (const { lat, lng, x, y } of controls) {
+    expect(gpsToImagePercent(lat, lng, floor)).toEqual({ x, y });
   }
-  const sum = (key: keyof typeof CAMPUS_CONTROL_POINTS[number]) => CAMPUS_CONTROL_POINTS.reduce((total, point) => total + point[key] / 3, 0);
-  const center = gpsToImagePercent({ lat: sum('lat'), lng: sum('lng') });
-  expect(center?.x).toBeCloseTo(sum('x'));
-  expect(center?.y).toBeCloseTo(sum('y'));
+  const average = (key: keyof ControlPoint) => controls.reduce((total, point) => total + point[key] / 3, 0);
+  const center = gpsToImagePercent(average('lat'), average('lng'), floor);
+  expect(center?.x).toBeCloseTo(average('x'));
+  expect(center?.y).toBeCloseTo(average('y'));
+});
+
+test('usa por padrão o Térreo com Leste à esquerda e Oeste à direita', () => {
+  expect(gpsToImagePercent(-10.93871378944648, -37.656336911038224)).toEqual({ x: 6.9, y: 76.78 });
+  expect(gpsToImagePercent(-10.939392860062714, -37.657866908178335)).toEqual({ x: 94.99, y: 59.33 });
+});
+
+test('limita ambos os eixos dentro da margem e preserva posições além dela', () => {
+  const [a, b, c] = CALIBRATION_BY_FLOOR.terreo;
+  function projectImagePoint(x: number, y: number) {
+    const bx = b.x - a.x;
+    const by = b.y - a.y;
+    const cx = c.x - a.x;
+    const cy = c.y - a.y;
+    const det = bx * cy - by * cx;
+    const u = ((x - a.x) * cy - (y - a.y) * cx) / det;
+    const v = (bx * (y - a.y) - by * (x - a.x)) / det;
+    return gpsToImagePercent(
+      a.lat + u * (b.lat - a.lat) + v * (c.lat - a.lat),
+      a.lng + u * (b.lng - a.lng) + v * (c.lng - a.lng),
+    );
+  }
+  expect(projectImagePoint(-7.99, 107.99)).toEqual({ x: 0, y: 100 });
+  expect(projectImagePoint(107.99, -7.99)).toEqual({ x: 100, y: 0 });
+  expect(projectImagePoint(-8.01, 102)).toEqual({ x: -8.01, y: 102 });
+  expect(projectImagePoint(-7.99, 108.01)).toEqual({ x: -7.99, y: 108.01 });
 });
 
 test('começa no ponto projetado e divide o peso da aresta sem alterar o grafo', () => {
@@ -48,9 +73,10 @@ test('usa o andar indicado e exclui escadas e trechos explicitamente inacessíve
   expect(findPath('b', 'a', false, graph)?.totalDistance).toBe(28);
 });
 
-test('recusa pontos além de 18% até cadastrar um caminho perto do GPS', () => {
+test('recusa pontos além de 14% até cadastrar um caminho perto do GPS', () => {
   const route = { nodes: [start, end], edges: [corridorEdge(start, end)!] };
-  const limit = { x: 15, y: start.y + MAX_GPS_SNAP_DISTANCE };
+  expect(MAX_GPS_SNAP_DISTANCE).toBe(14);
+  const limit = { x: 15, y: start.y + 14 };
   expect(addGpsOrigin(limit, 'terreo', false, route)).not.toBeNull();
 
   const beyond = { ...limit, y: limit.y + 0.01 };
