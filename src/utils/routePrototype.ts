@@ -3,7 +3,7 @@ import type { ImagePoint } from './gpsToImagePercent';
 import { crossesWall, type WallMask } from './wallMask';
 
 export const GPS_ORIGIN = '__mero-gps-origin';
-export const MAX_GPS_SNAP_DISTANCE = 18;
+export const MAX_GPS_SNAP_DISTANCE = 14;
 const ROOM_SNAP_DISTANCE = 4;
 export const OUTSIDE_MAPPED_PATHS = 'Você está fora dos caminhos mapeados. Aproxime-se de um corredor ou entrada.';
 export const WALL_CHECK_LOADING = 'Verificando as paredes da planta deste andar…';

@@ -15,10 +15,11 @@ import { subjectOf } from '@/lib/minha-grade/grade';
 import { WEEKDAYS_LONG } from '@/lib/horarios/time';
 import { useMeroUser } from '@/lib/minha-grade/auth';
 import { useUpcoming } from '@/lib/minha-grade/useUpcoming';
-import { gpsToImagePercent, type ImagePoint } from '@/utils/gpsToImagePercent';
+import { gpsToImagePercent, type GpsPoint } from '@/utils/gpsToImagePercent';
 import { findGpsSnap, insideImage, OUTSIDE_MAPPED_PATHS, WALL_CHECK_FAILED, WALL_CHECK_LOADING } from '@/utils/routePrototype';
 import { useWallMasks } from '@/utils/useWallMasks';
 
+const GPS_FLOORS = ['subsolo', 'terreo', 'superior'] as const;
 const GPS_FLOOR_LABELS: Record<FloorLevel, string> = { subsolo: 'Subsolo', terreo: 'Térreo', superior: 'Superior' };
 
 const CampusMap = dynamic(() => import('@/components/CampusMap'), {
@@ -44,22 +45,28 @@ function MapaGeralContent() {
   const upcomingSubject = lesson ? subjectOf(lesson.session, '') : null;
   const suggestedToId = lesson && !lesson.ambiguousRoom ? getRoomPlace(lesson.session.room.name)?.nodeId : undefined;
 
-  const [currentFloor, setCurrentFloor] = useState<FloorLevel>('terreo');
-  const [gpsFloor, setGpsFloor] = useState<FloorLevel>('terreo');
+  const [activeFloor, setActiveFloor] = useState<FloorLevel>('terreo');
+  const [userOriginFloor, setUserOriginFloor] = useState<FloorLevel>('terreo');
   const [routeReset, setRouteReset] = useState(0);
   const [calculatedRoute, setRouteResult] = useState<RouteResult | null>(null);
-  const [gpsPosition, setGpsPosition] = useState<ImagePoint | null>(null);
+  const [gpsReading, setGpsReading] = useState<GpsPoint | null>(null);
+  const gpsPosition = useMemo(() => {
+    const point = gpsReading && gpsToImagePercent(gpsReading.lat, gpsReading.lng, userOriginFloor);
+    return point && insideImage(point) ? point : null;
+  }, [gpsReading, userOriginFloor]);
   const [tracking, setTracking] = useState(false);
   const [gpsMessage, setGpsMessage] = useState('');
+  const locationStatus = gpsReading && !gpsPosition ? 'A posição está fora da planta calibrada.' : gpsMessage;
+  const floorDialog = useRef<HTMLDialogElement>(null);
   const watchId = useRef<number | null>(null);
-  const wallMasks = useWallMasks(gpsFloor, Boolean(gpsPosition));
-  const walls = wallMasks[gpsFloor];
-  const gpsSnap = useMemo(() => gpsPosition && walls && findGpsSnap(gpsPosition, gpsFloor, false, CAMPUS_GRAPH, walls),
-    [gpsPosition, walls, gpsFloor]);
+  const wallMasks = useWallMasks(userOriginFloor, Boolean(gpsPosition));
+  const walls = wallMasks[userOriginFloor];
+  const gpsSnap = useMemo(() => gpsPosition && walls && findGpsSnap(gpsPosition, userOriginFloor, false, CAMPUS_GRAPH, walls),
+    [gpsPosition, walls, userOriginFloor]);
   const routeOrigin = calculatedRoute?.pathResult.path[0];
   const originWalls = routeOrigin && wallMasks[routeOrigin.floor];
   const routeResult = calculatedRoute?.usesGps && (
-    !gpsPosition || routeOrigin?.floor !== gpsFloor || !originWalls ||
+    !gpsPosition || routeOrigin?.floor !== userOriginFloor || !originWalls ||
     !findGpsSnap(gpsPosition, routeOrigin.floor, calculatedRoute.accessibleOnly, CAMPUS_GRAPH, originWalls)
   ) ? null : calculatedRoute;
   const snapMessage = !gpsPosition ? null
@@ -74,18 +81,11 @@ function MapaGeralContent() {
 
   useEffect(() => stopWatching, []);
 
-  function showPosition(lat: number, lng: number, message: string) {
-    const point = gpsToImagePercent({ lat, lng });
-    const inside = point && insideImage(point);
-    setGpsPosition(inside ? point : null);
-    setGpsMessage(inside ? message : 'A posição está fora da planta calibrada.');
-  }
-
   function toggleLocation() {
     if (tracking) {
       stopWatching();
       setTracking(false);
-      setGpsPosition(null);
+      setGpsReading(null);
       setGpsMessage('');
       return;
     }
@@ -93,14 +93,24 @@ function MapaGeralContent() {
       setGpsMessage('A localização exige um navegador compatível e acesso por HTTPS ou localhost.');
       return;
     }
-    setGpsFloor(currentFloor);
+    floorDialog.current?.showModal();
+  }
+
+  function confirmOriginFloor(floor: FloorLevel) {
+    floorDialog.current?.close();
+    setUserOriginFloor(floor);
+    setActiveFloor(floor);
+    if (tracking) return;
     setTracking(true);
-    setGpsPosition(null);
+    setGpsReading(null);
     setGpsMessage('Buscando sua posição…');
     watchId.current = navigator.geolocation.watchPosition(
-      ({ coords }) => showPosition(coords.latitude, coords.longitude, `Precisão estimada: ${Math.round(coords.accuracy)} m.`),
+      ({ coords }) => {
+        setGpsReading({ lat: coords.latitude, lng: coords.longitude });
+        setGpsMessage(`Precisão estimada: ${Math.round(coords.accuracy)} m.`);
+      },
       (error) => {
-        setGpsPosition(null);
+        setGpsReading(null);
         if (error.code === 1) {
           stopWatching();
           setTracking(false);
@@ -111,18 +121,13 @@ function MapaGeralContent() {
     );
   }
 
-  function selectFloor(floor: FloorLevel) {
-    setCurrentFloor(floor);
-    setGpsFloor(floor);
-  }
-
   const handleRouteChange = useCallback((result: RouteResult | null) => {
     setRouteResult(result);
 
     // Se uma rota for encontrada, tente extrair o andar inicial para centralizar o mapa
-    if (result) {
+    if (result && !result.usesGps) {
       const originNode = result.pathResult.path[0];
-      if (originNode) setCurrentFloor(originNode.floor);
+      if (originNode) setActiveFloor(originNode.floor);
     }
   }, []);
 
@@ -133,6 +138,29 @@ function MapaGeralContent() {
           Mapa de Espaços, Recursos e Orientação
         </p>
       </CampusHeader>
+
+      <dialog
+        ref={floorDialog}
+        aria-labelledby="gps-floor-dialog-title"
+        className="m-auto w-[calc(100%-2rem)] max-w-sm rounded-xl border border-borda bg-fundo-secundario p-5 text-texto-principal shadow-xl backdrop:bg-black/60"
+      >
+        <h2 id="gps-floor-dialog-title" className="mb-4 text-lg font-semibold">Em qual andar você está agora?</h2>
+        <div className="grid grid-cols-3 gap-2">
+          {GPS_FLOORS.map((floor) => (
+            <button
+              key={floor}
+              type="button"
+              onClick={() => confirmOriginFloor(floor)}
+              className="min-h-12 rounded-lg border border-destaque bg-destaque/10 px-2 text-sm font-semibold hover:bg-destaque/20"
+            >
+              {GPS_FLOOR_LABELS[floor]}
+            </button>
+          ))}
+        </div>
+        <form method="dialog" className="mt-3 flex justify-end">
+          <button type="submit" className="min-h-11 px-3 text-sm text-texto-secundario">Cancelar</button>
+        </form>
+      </dialog>
 
       {/* Banner de rota ativa */}
       {routeResult && (
@@ -167,7 +195,7 @@ function MapaGeralContent() {
               <span className="mero-pixel" aria-hidden="true" />
               Mapa do campus
             </h2>
-            <FloorSwitcher currentFloor={currentFloor} onFloorChange={selectFloor} />
+            <FloorSwitcher currentFloor={activeFloor} onFloorChange={setActiveFloor} />
           </div>
           <div className="flex flex-wrap gap-2 border-t border-borda px-3 py-2">
             <button
@@ -179,25 +207,34 @@ function MapaGeralContent() {
               {tracking ? 'Parar localização' : 'Minha Localização'}
             </button>
             {tracking && (
+              <button
+                type="button"
+                onClick={() => floorDialog.current?.showModal()}
+                className="min-h-11 rounded-lg border border-borda px-3 text-sm font-semibold hover:bg-fundo-cartao-hover"
+              >
+                Alterar andar
+              </button>
+            )}
+            {tracking && (
               <p role="status" className="flex w-full items-start gap-1.5 text-xs text-texto-secundario">
                 <LocateFixed size={14} className="shrink-0 text-destaque" aria-hidden="true" />
-                <span>Usando o andar <strong className="text-texto-principal">{GPS_FLOOR_LABELS[gpsFloor]}</strong>. Se estiver em outro piso, selecione-o acima.</span>
+                <span>Sua localização está travada no andar: <strong className="text-texto-principal">{GPS_FLOOR_LABELS[userOriginFloor]}</strong>.</span>
               </p>
             )}
-            {gpsMessage && <p role="status" className="w-full text-xs text-texto-secundario">{gpsMessage}</p>}
+            {locationStatus && <p role="status" className="w-full text-xs text-texto-secundario">{locationStatus}</p>}
             {snapMessage && <p role="status" className="w-full text-sm font-semibold text-texto-principal">{snapMessage}</p>}
           </div>
-          <CampusMap floor={currentFloor} routeResult={routeResult} gpsPosition={currentFloor === gpsFloor ? gpsPosition : null} />
+          <CampusMap floor={activeFloor} routeResult={routeResult} gpsPosition={activeFloor === userOriginFloor ? gpsPosition : null} />
         </section>
 
         <div className="mero-side-panel mero-enter flex min-w-0 flex-col gap-4">
           <RouteDrawer
             gpsPosition={gpsPosition}
-            gpsFloor={gpsFloor}
+            gpsFloor={userOriginFloor}
             routeReset={routeReset}
             wallMasks={wallMasks}
-            currentFloor={currentFloor}
-            onFloorChange={setCurrentFloor}
+            currentFloor={activeFloor}
+            onFloorChange={setActiveFloor}
             isOpen={true}
             onClose={() => {}}
             presentation="inline"
